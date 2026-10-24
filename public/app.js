@@ -5335,7 +5335,7 @@ function renderDispatcherEvent(evt, i) {
     rawLine: evt.rawLine
   };
   const jsonHtml = `<pre class="json-view">${highlightText(JSON.stringify(jsonEntry, null, 2), rawEventsSearch)}</pre>`;
-  const rawHtml = `<pre class="json-view">${highlightText(escapeHtml(evt.rawLine || ''), rawEventsSearch)}</pre>`;
+  const rawHtml = `<pre class="json-view">${highlightText(evt.rawLine || '', rawEventsSearch)}</pre>`;
 
   return `
     <div class="raw-event ${level.toLowerCase()}" data-index="${i}" style="animation-delay:${i * 30}ms">
@@ -5380,7 +5380,7 @@ function renderHttpdErrorEvent(evt, i) {
   const moduleHtml = evt.module ? `<span class="event-tag module-tag">[${escapeHtml(evt.module)}]</span>` : '';
   const errorCode = evt.errorCode || evt.code;
   const errorCodeHtml = errorCode ? `<span class="status-badge warn">${escapeHtml(errorCode)}</span>` : '';
-  const clientIpHtml = evt.clientIp ? `<span class="client-ip">${escapeHtml(evt.clientIp)}${evt.clientPort ? `:${evt.clientPort}` : ''}</span>` : '';
+  const clientIpHtml = evt.clientIp ? `<span class="client-ip">${escapeHtml(evt.clientIp)}${evt.clientPort ? `:${escapeHtml(evt.clientPort)}` : ''}</span>` : '';
 
   const jsonEntry = {
     timestamp: evt.timestamp,
@@ -5395,7 +5395,7 @@ function renderHttpdErrorEvent(evt, i) {
     rawLine: evt.rawLine
   };
   const jsonHtml = `<pre class="json-view">${highlightText(JSON.stringify(jsonEntry, null, 2), rawEventsSearch)}</pre>`;
-  const rawHtml = `<pre class="json-view">${highlightText(escapeHtml(evt.rawLine || ''), rawEventsSearch)}</pre>`;
+  const rawHtml = `<pre class="json-view">${highlightText(evt.rawLine || '', rawEventsSearch)}</pre>`;
 
   return `
     <div class="raw-event ${severityClass.toLowerCase()}" data-index="${i}" style="animation-delay:${i * 30}ms">
