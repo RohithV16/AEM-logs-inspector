@@ -227,6 +227,56 @@
             </div>
           </section>
 
+          <!-- DISPATCHER LOG FILTERS -->
+          <section id="dispatcherFilters" class="log-filter-panel hidden filter-group">
+            <div class="filter-section-header">
+              <p class="filter-section-label">Dispatcher Action</p>
+            </div>
+            <div class="filter-control-row">
+              <select id="dispatcherActionFilter" class="filter-select">
+                <option value="">All Actions</option>
+                <option value="ALLOW">ALLOW</option>
+                <option value="BLOCK">BLOCK</option>
+              </select>
+            </div>
+            <div class="filter-section-header">
+              <p class="filter-section-label">Farm</p>
+            </div>
+            <div class="filter-control-row">
+              <select id="dispatcherFarmFilter" class="filter-select">
+                <option value="">All Farms</option>
+              </select>
+            </div>
+            <div class="filter-section-header">
+              <p class="filter-section-label">Cache Status</p>
+            </div>
+            <div class="filter-control-row">
+              <select id="dispatcherCacheFilter" class="filter-select">
+                <option value="">All Cache Statuses</option>
+              </select>
+            </div>
+          </section>
+
+          <!-- HTTPD ERROR LOG FILTERS -->
+          <section id="httpdErrorFilters" class="log-filter-panel hidden filter-group">
+            <div class="filter-section-header">
+              <p class="filter-section-label">Apache Module</p>
+            </div>
+            <div class="filter-control-row">
+              <select id="httpdModuleFilter" class="filter-select">
+                <option value="">All Modules</option>
+              </select>
+            </div>
+            <div class="filter-section-header">
+              <p class="filter-section-label">Error Code</p>
+            </div>
+            <div class="filter-control-row">
+              <select id="httpdErrorCodeFilter" class="filter-select">
+                <option value="">All Error Codes</option>
+              </select>
+            </div>
+          </section>
+
           <!-- MIXED LOG FILTERS (multiple log types) -->
           <section id="mixedFilters" class="log-filter-panel hidden filter-group">
             <div class="mixed-filter-tabs">
