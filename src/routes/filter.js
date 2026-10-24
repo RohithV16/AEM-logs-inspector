@@ -70,8 +70,8 @@ function createFilterRouter() {
       /* Detect log type to apply appropriate filtering logic */
       const { logType, stream } = await detectLogTypeAndCreateStream(targetPath);
       
-      /* Request log filtering - aggregates by method, status, pod, and time */
-      if (logType === 'request') {
+      /* Request / Access log filtering - aggregates by method, status, pod, and time */
+      if (logType === 'request' || logType === 'access') {
         const requestFilters = filters || {};
         const filter = buildRequestFilterSvc(requestFilters);
         const requestStream = stream || createRequestLogStream(targetPath);
@@ -108,7 +108,7 @@ function createFilterRouter() {
         
         return res.json({
           success: true,
-          logType: 'request',
+          logType,
           summary: { totalRequests, avgResponseTime },
           timeline,
           methods,

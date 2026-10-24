@@ -6,13 +6,11 @@ const { buildRequestFilter, countAndExtractRequestEntries, countAndExtractReques
 const { buildCDNFilter, countAndExtractCDNEntries, countAndExtractCDNEntriesFromStream } = require('../services/cdnLogService');
 const {
   countAndExtractDispatcherEntries,
-  countAndExtractDispatcherEntriesFromStream,
-  buildDispatcherFilter
+  countAndExtractDispatcherEntriesFromStream
 } = require('../services/dispatcherLogService');
 const {
   countAndExtractHttpdErrorEntries,
-  countAndExtractHttpdErrorEntriesFromStream,
-  buildHttpdErrorFilter
+  countAndExtractHttpdErrorEntriesFromStream
 } = require('../services/httpdErrorLogService');
 const { validateFilePath, sanitizeErrorMessage } = require('../utils/files');
 const { isSafeRegex } = require('../utils/regex');
@@ -64,6 +62,9 @@ function createEventsRouter() {
         logOptions: { levels: 'all' }
       });
 
+      const safePage = Math.max(1, parseInt(page, 10) || 1);
+      const safePerPage = Math.max(1, parseInt(perPage, 10) || 50);
+
       /* Dispatcher log: filter by level, action, farm, cache, date, search */
       if (logType === 'dispatcher') {
         const dispatcherFilters = {
@@ -77,15 +78,15 @@ function createEventsRouter() {
           to
         };
         const { total, entries: events } = stream
-          ? await countAndExtractDispatcherEntriesFromStream(stream, dispatcherFilters, Number(page), Number(perPage))
-          : await countAndExtractDispatcherEntries(targetPath, dispatcherFilters, Number(page), Number(perPage));
+          ? await countAndExtractDispatcherEntriesFromStream(stream, dispatcherFilters, safePage, safePerPage)
+          : await countAndExtractDispatcherEntries(targetPath, dispatcherFilters, safePage, safePerPage);
 
         return res.json({
           success: true,
           total,
-          page: Number(page),
-          perPage: Number(perPage),
-          totalPages: Math.ceil(total / perPage),
+          page: safePage,
+          perPage: safePerPage,
+          totalPages: Math.ceil(total / safePerPage),
           events,
           logType: 'dispatcher'
         });
@@ -105,35 +106,35 @@ function createEventsRouter() {
           to
         };
         const { total, entries: events } = stream
-          ? await countAndExtractHttpdErrorEntriesFromStream(stream, httpdFilters, Number(page), Number(perPage))
-          : await countAndExtractHttpdErrorEntries(targetPath, httpdFilters, Number(page), Number(perPage));
+          ? await countAndExtractHttpdErrorEntriesFromStream(stream, httpdFilters, safePage, safePerPage)
+          : await countAndExtractHttpdErrorEntries(targetPath, httpdFilters, safePage, safePerPage);
 
         return res.json({
           success: true,
           total,
-          page: Number(page),
-          perPage: Number(perPage),
-          totalPages: Math.ceil(total / perPage),
+          page: safePage,
+          perPage: safePerPage,
+          totalPages: Math.ceil(total / safePerPage),
           events,
           logType: 'httpderror'
         });
       }
 
-      /* Request log: filter by method, status, response time, pod */
-      if (logType === 'request') {
+      /* Request / Access log: filter by method, status, response time, pod */
+      if (logType === 'request' || logType === 'access') {
         const requestFilters = { search, from, to, method, status: httpStatus, minTime: minResponseTime, maxTime: maxResponseTime, pod };
         const { total, entries: events } = stream
-          ? await countAndExtractRequestEntriesFromStream(stream, requestFilters, Number(page), Number(perPage))
-          : await countAndExtractRequestEntries(targetPath, requestFilters, Number(page), Number(perPage));
+          ? await countAndExtractRequestEntriesFromStream(stream, requestFilters, safePage, safePerPage)
+          : await countAndExtractRequestEntries(targetPath, requestFilters, safePage, safePerPage);
 
         return res.json({
           success: true,
           total,
-          page: Number(page),
-          perPage: Number(perPage),
-          totalPages: Math.ceil(total / perPage),
+          page: safePage,
+          perPage: safePerPage,
+          totalPages: Math.ceil(total / safePerPage),
           events,
-          logType: 'request'
+          logType
         });
       }
 
@@ -141,15 +142,15 @@ function createEventsRouter() {
       if (logType === 'cdn') {
         const cdnFilters = { search, from, to, method, status: httpStatus, cache, country: clientCountry, pop, host, minTtfb, maxTtfb };
         const { total, entries: events } = stream
-          ? await countAndExtractCDNEntriesFromStream(stream, cdnFilters, Number(page), Number(perPage))
-          : await countAndExtractCDNEntries(targetPath, cdnFilters, Number(page), Number(perPage));
+          ? await countAndExtractCDNEntriesFromStream(stream, cdnFilters, safePage, safePerPage)
+          : await countAndExtractCDNEntries(targetPath, cdnFilters, safePage, safePerPage);
 
         return res.json({
           success: true,
           total,
-          page: Number(page),
-          perPage: Number(perPage),
-          totalPages: Math.ceil(total / perPage),
+          page: safePage,
+          perPage: safePerPage,
+          totalPages: Math.ceil(total / safePerPage),
           events,
           logType: 'cdn'
         });
@@ -160,17 +161,17 @@ function createEventsRouter() {
       const { entries: events, total, levelCounts } = await extractPageWithBaseCounts(
         targetPath,
         activeFilters,
-        Number(page),
-        Number(perPage)
+        safePage,
+        safePerPage
       );
 
       /* Return paginated results with total count and level counts for filter chips */
       res.json({
         success: true,
         total,
-        page: Number(page),
-        perPage: Number(perPage),
-        totalPages: Math.ceil(total / perPage),
+        page: safePage,
+        perPage: safePerPage,
+        totalPages: Math.ceil(total / safePerPage),
         events,
         levelCounts,
         logType: 'error'

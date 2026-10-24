@@ -52,6 +52,10 @@ describe('Dispatcher & HTTPD Error Routes and Cloud Manager', () => {
 
     fs.writeFileSync(dispatcherLogPath, sampleDispatcherLines.join('\n'), 'utf8');
     fs.writeFileSync(httpdErrorLogPath, sampleHttpdErrorLines.join('\n'), 'utf8');
+    fs.writeFileSync(path.join(tempDir, 'access.log'), [
+      '192.168.1.1 - - [24/May/2026:07:15:00 +0000] "GET /content/page.html HTTP/1.1" 200 1234 "https://example.com" "Mozilla/5.0" 50ms',
+      '192.168.1.2 - - [24/May/2026:07:20:00 +0000] "POST /bin/query HTTP/1.1" 500 567 "-" "curl/8.0" 120ms'
+    ].join('\n'), 'utf8');
 
     app = express();
     app.use(express.json());
@@ -400,6 +404,26 @@ describe('Dispatcher & HTTPD Error Routes and Cloud Manager', () => {
       expect(labels).toContain('publish / httpdaccess');
       expect(labels).toContain('author / httpderror');
       expect(labels).toContain('author / httpdaccess');
+    });
+
+    test('access log routes correctly through filter and raw-events', async () => {
+      const filterRes = await post('/api/filter', {
+        filePath: path.join(tempDir, 'access.log'),
+        filters: {}
+      });
+      expect(filterRes.body.success).toBe(true);
+      expect(filterRes.body.logType).toBe('access');
+      expect(filterRes.body.summary.totalRequests).toBe(2);
+
+      const eventsRes = await post('/api/raw-events', {
+        filePath: path.join(tempDir, 'access.log'),
+        page: 1,
+        perPage: 10
+      });
+      expect(eventsRes.body.success).toBe(true);
+      expect(eventsRes.body.logType).toBe('access');
+      expect(eventsRes.body.total).toBe(2);
+      expect(eventsRes.body.events.length).toBe(2);
     });
   });
 });

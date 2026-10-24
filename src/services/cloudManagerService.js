@@ -10,7 +10,8 @@ const {
   parseRequestLine,
   parseCDNLine,
   parseDispatcherLine,
-  parseHttpdErrorLine
+  parseHttpdErrorLine,
+  parseAccessLine
 } = require('../parser');
 const { isAllowedLogFile } = require('../utils/files');
 
@@ -411,6 +412,8 @@ function parseTailEntry(rawLine) {
     parsed = parseDispatcherLine(line);
   } else if (detectedLogType === 'httpderror') {
     parsed = parseHttpdErrorLine(line);
+  } else if (detectedLogType === 'access') {
+    parsed = parseAccessLine(line);
   }
 
   if (parsed) {
