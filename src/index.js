@@ -165,7 +165,7 @@ function printAnalysisPayload(payload) {
     });
     console.log('\n--- Top Recurring Errors ---');
     (payload.groupedMessages || []).slice(0, 10).forEach((entry, index) => {
-      console.log(`${index + 1}. [${entry.count}x] ${entry.message.substring(0, 120)}`);
+      console.log(`${index + 1}. [${entry.count}x] ${String(entry.message || '').substring(0, 120)}`);
     });
     console.log('');
     return;
@@ -182,7 +182,7 @@ function printAnalysisPayload(payload) {
     .filter((entry) => entry.level === 'ERROR')
     .slice(0, 10)
     .forEach((entry, index) => {
-      console.log(`${index + 1}. [${entry.count}x] ${entry.message.substring(0, 120)}`);
+      console.log(`${index + 1}. [${entry.count}x] ${String(entry.message || '').substring(0, 120)}`);
     });
 
   console.log('\n--- Top 10 Repeated Warnings ---');
@@ -190,7 +190,7 @@ function printAnalysisPayload(payload) {
     .filter((entry) => entry.level === 'WARN')
     .slice(0, 10)
     .forEach((entry, index) => {
-      console.log(`${index + 1}. [${entry.count}x] ${entry.message.substring(0, 120)}`);
+      console.log(`${index + 1}. [${entry.count}x] ${String(entry.message || '').substring(0, 120)}`);
     });
 
   console.log('');

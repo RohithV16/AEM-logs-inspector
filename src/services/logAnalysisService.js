@@ -18,7 +18,7 @@ async function analyzeResolvedLogFile(filePath, onProgress) {
   });
 
   let result;
-  if (logType === 'request') {
+  if (logType === 'request' || logType === 'access') {
     result = stream
       ? await analyzeRequestLogFromStream(stream, filePath, onProgress)
       : await analyzeRequestLog(filePath, onProgress);
@@ -52,11 +52,11 @@ async function analyzeResolvedLogFile(filePath, onProgress) {
 }
 
 function buildAnalysisResponse(logType, result, metadata = {}) {
-  if (logType === 'request') {
+  if (logType === 'request' || logType === 'access') {
     return {
       success: true,
-      logType: 'request',
-      logFamily: metadata.logFamily || 'aem-request',
+      logType,
+      logFamily: metadata.logFamily || (logType === 'access' ? 'apache-access' : 'aem-request'),
       supported: true,
       detectedBy: metadata.detectedBy || '',
       summary: result.summary,
