@@ -28,7 +28,7 @@ const LOG_PATTERN_SIMPLE = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[([
 const LOG_PATTERN_HTTP = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[([^\]]+)\] \*(\w+)\* \[(\d{1,3}(?:\.\d{1,3}){3} \[\d+\] (?:HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS) \S+ HTTP\/[\d.]+)\] ([a-zA-Z][a-zA-Z0-9_.<>]*) (.+)$/;
 const LOG_PATTERN_ISO = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\s+\*(\w+)\*\s+([a-zA-Z][a-zA-Z0-9_.<>$]*)?\s*(.+)$/;
 
-/* === Request Log Patterns === */
+/* === Request, Access, Dispatcher, and HTTPD Patterns === */
 /**
  * Outbound request line: timestamp [thread-id] -> METHOD URL HTTP/version [pod]
  * Used by AEM request logs to track outgoing requests from dispatcher/publish
@@ -39,10 +39,26 @@ const REQUEST_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(\
  * Used to capture response status and timing from AEM instances
  */
 const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(\d+)\] <- (\d{3}) (.+?) (\d+)ms \[([^\]]+)\]$/;
-const APACHE_ACCESS_PATTERN = /^(\S+) \S+ \S+ \[([^\]]+)\] "(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS) (\S+)(?: HTTP\/([\d.]+))?" (\d{3}) (\S+)(?: "([^"]*)" "([^"]*)")?(?: (\d+))?$/;
+const APACHE_ACCESS_PATTERN = /^(\S+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+(\S+?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3})\s+(\S+)(?:\s+"([^"]*)"\s+"([^"]*)")?(?:\s+(\d+)(?:ms|us)?)?$/;
+const AEM_ACCESS_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\s+\[([^\]]+)\]\s+(\S+)\s+(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS|[A-Z]+)\s+(\S+)\s+(HTTP\/[\d.]+)\s+(\d{3})\s+(\S+)(?:\s+(\d+)(?:ms)?)?$/;
+const DISPATCHER_LINE_PATTERN = /^\[([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\]\s+\[([A-Za-z]+)\]\s+\[pid\s+(\d+)(?:\s+\(tid\s+(\d+)\))?\]\s+(.*)$/;
+const HTTPD_ERROR_PATTERN = /^\[([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+\d{4})\]\s+\[([a-zA-Z0-9_.-]+):([a-zA-Z]+)\]\s+\[pid\s+(\d+)(?::tid\s+(\d+))?\](?:\s+\[client\s+([^:\]]+)(?::(\d+))?\])?\s+(?:(AH\d{5}):\s+)?(.*)$/;
 const ERROR_LOG_REQUEST_CONTEXT_PATTERN = /(?:^|]\s)(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS)\s+(\S+)\s+HTTP\/[\d.]+$/;
 const STREAM_HIGH_WATER_MARK = 512 * 1024;
 const MAX_SIGNATURE_SAMPLE_LINES = 3;
+
+const MONTH_NAMES_MAP = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+const DISPATCHER_LEVEL_MAP = {
+  D: 'DEBUG',
+  I: 'INFO',
+  W: 'WARN',
+  E: 'ERROR',
+  DEBUG: 'DEBUG',
+  INFO: 'INFO',
+  WARN: 'WARN',
+  WARNING: 'WARN',
+  ERROR: 'ERROR'
+};
 
 function isLikelyLoggerToken(token) {
   const value = String(token || '').trim();
@@ -71,12 +87,42 @@ function parseTimestamp(timestampStr) {
  * @returns {Date|null} Parsed Date or null if invalid
  */
 function parseRequestTimestamp(ts) {
-  const match = ts.match(/^(\d{2})\/(\w{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-]\d{4})$/);
+  const match = String(ts || '').trim().match(/^(\d{2})\/(\w{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-]\d{4})$/);
   if (!match) return null;
   const [, day, mon, year, hour, min, sec] = match;
-  // Month name to number mapping required since CLF uses named months
-  const months = { Jan:0, Feb:1, Mar:2, Apr:3, May:4, Jun:5, Jul:6, Aug:7, Sep:8, Oct:9, Nov:10, Dec:11 };
-  return new Date(year, months[mon], parseInt(day), parseInt(hour), parseInt(min), parseInt(sec));
+  const month = MONTH_NAMES_MAP[mon];
+  if (month === undefined) return null;
+  return new Date(year, month, parseInt(day, 10), parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10));
+}
+
+function parseDispatcherTimestamp(ts) {
+  if (!ts) return null;
+  const match = String(ts).trim().match(/^([A-Za-z]{3})\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})$/);
+  if (!match) {
+    const d = new Date(ts);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const [, , mon, day, hour, min, sec, year] = match;
+  const month = MONTH_NAMES_MAP[mon];
+  if (month === undefined) return null;
+  return new Date(parseInt(year, 10), month, parseInt(day, 10), parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10));
+}
+
+function parseHttpdErrorTimestamp(ts) {
+  if (!ts) return null;
+  const match = String(ts).trim().match(/^([A-Za-z]{3})\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?\s+(\d{4})$/);
+  if (!match) {
+    const d = new Date(ts);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const [, , mon, day, hour, min, sec, microsec, year] = match;
+  const month = MONTH_NAMES_MAP[mon];
+  if (month === undefined) return null;
+  let millis = 0;
+  if (microsec) {
+    millis = Math.floor(parseFloat(`0.${microsec}`) * 1000);
+  }
+  return new Date(parseInt(year, 10), month, parseInt(day, 10), parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10), millis);
 }
 
 /**
@@ -180,6 +226,20 @@ function parseErrorRequestContext(context) {
 function getLogTypeFromFileName(filePath) {
   const fileName = String(filePath || '').toLowerCase();
 
+  if (fileName.includes('aemdispatcher') || fileName.includes('dispatcher.log')) {
+    return 'dispatcher';
+  }
+  if (fileName.includes('httpderror') || fileName.includes('httpd_error') || fileName.includes('error_log')) {
+    return 'httpderror';
+  }
+  if (
+    fileName.includes('aemaccess') ||
+    fileName.includes('httpdaccess') ||
+    fileName.includes('access.log') ||
+    fileName.includes('access_log')
+  ) {
+    return 'access';
+  }
   if (fileName.includes('aemerror') || fileName.includes('error') || fileName.includes('_error')) {
     return 'error';
   }
@@ -187,8 +247,6 @@ function getLogTypeFromFileName(filePath) {
     fileName.includes('aemrequest') ||
     fileName.includes('request') ||
     fileName.includes('_request') ||
-    fileName.includes('aemaccess') ||
-    fileName.includes('access') ||
     fileName.includes('dispatcher')
   ) {
     return 'request';
@@ -204,8 +262,11 @@ function detectLogTypeFromLine(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed) return null;
   if (trimmed.startsWith('{')) return 'cdn';
+  if (DISPATCHER_LINE_PATTERN.test(trimmed)) return 'dispatcher';
+  if (HTTPD_ERROR_PATTERN.test(trimmed)) return 'httpderror';
+  if (AEM_ACCESS_PATTERN.test(trimmed) || APACHE_ACCESS_PATTERN.test(trimmed)) return 'access';
+  if (REQUEST_PATTERN.test(trimmed) || RESPONSE_PATTERN.test(trimmed)) return 'request';
   if (/^\d{2}\/\w{3}\/\d{4}:/.test(trimmed)) return 'request';
-  if (APACHE_ACCESS_PATTERN.test(trimmed)) return 'request';
   if (/^\d{2}\.\d{2}\.\d{4}/.test(trimmed) || /^\d{4}-\d{2}-\d{2}T/.test(trimmed)) return 'error';
   return null;
 }
@@ -214,8 +275,11 @@ function detectLogFamilyFromLine(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed) return null;
   if (trimmed.startsWith('{')) return 'cdn-json';
-  if (REQUEST_PATTERN.test(trimmed) || RESPONSE_PATTERN.test(trimmed)) return 'aem-request';
+  if (DISPATCHER_LINE_PATTERN.test(trimmed)) return 'aem-dispatcher';
+  if (HTTPD_ERROR_PATTERN.test(trimmed)) return 'httpd-error';
+  if (AEM_ACCESS_PATTERN.test(trimmed)) return 'aem-access';
   if (APACHE_ACCESS_PATTERN.test(trimmed)) return 'apache-access';
+  if (REQUEST_PATTERN.test(trimmed) || RESPONSE_PATTERN.test(trimmed)) return 'aem-request';
   if (LOG_PATTERN_SIMPLE.test(trimmed) || LOG_PATTERN_HTTP.test(trimmed) || LOG_PATTERN_CLOUD.test(trimmed) || LOG_PATTERN_ISO.test(trimmed) || /^\d{2}\.\d{2}\.\d{4}/.test(trimmed)) return 'aem-error';
   return null;
 }
@@ -241,6 +305,18 @@ function buildSignatureFromLogType(logType, detectedBy = 'filename', sampleLines
       ? 'apache-access'
       : 'aem-request';
     return { logType, logFamily, supported: true, unsupportedReason: '', detectedBy, sampleLines };
+  }
+  if (logType === 'access') {
+    const logFamily = sampleLines.some((line) => AEM_ACCESS_PATTERN.test(String(line || '').trim()))
+      ? 'aem-access'
+      : 'apache-access';
+    return { logType, logFamily, supported: true, unsupportedReason: '', detectedBy, sampleLines };
+  }
+  if (logType === 'dispatcher') {
+    return { logType, logFamily: 'aem-dispatcher', supported: true, unsupportedReason: '', detectedBy, sampleLines };
+  }
+  if (logType === 'httpderror') {
+    return { logType, logFamily: 'httpd-error', supported: true, unsupportedReason: '', detectedBy, sampleLines };
   }
   if (logType === 'cdn') {
     return { logType, logFamily: 'cdn-json', supported: true, unsupportedReason: '', detectedBy, sampleLines };
@@ -279,9 +355,10 @@ function detectLogSignature(filePath) {
         linesRead++;
         const family = detectLogFamilyFromLine(trimmed);
         if (family === 'aem-error') return finish({ logType: 'error', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
-        if (family === 'aem-request' || family === 'apache-access') {
-          return finish({ logType: 'request', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
-        }
+        if (family === 'aem-request') return finish({ logType: 'request', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
+        if (family === 'apache-access' || family === 'aem-access') return finish({ logType: 'access', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
+        if (family === 'aem-dispatcher') return finish({ logType: 'dispatcher', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
+        if (family === 'httpd-error') return finish({ logType: 'httpderror', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
         if (family === 'cdn-json') return finish({ logType: 'cdn', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
         if (linesRead >= 5) break;
       }
@@ -301,7 +378,9 @@ function detectLogSignature(filePath) {
  * @returns {boolean} True if entry is ERROR or WARN
  */
 function isErrorOrWarn(entry) {
-  return entry && (entry.level === 'ERROR' || entry.level === 'WARN');
+  if (!entry) return false;
+  const level = String(entry.level || '').toUpperCase();
+  return level === 'ERROR' || level === 'WARN' || level === 'CRIT' || level === 'EMERG' || level === 'ALERT';
 }
 
 /**
@@ -422,6 +501,110 @@ function getFileSize(filePath) {
   return stats.size;
 }
 
+/* === Access Log Parsing === */
+
+/**
+ * Parses an access log line (Apache combined format, CLF, or AEM internal RequestLog format)
+ * @param {string} line - Raw log line
+ * @returns {Object|null} Structured access entry or null
+ */
+function parseAccessLine(line) {
+  const trimmed = String(line || '').trim();
+  if (!trimmed) return null;
+
+  // Try AEM RequestLog access line format
+  const aemMatch = trimmed.match(AEM_ACCESS_PATTERN);
+  if (aemMatch) {
+    const [, timestamp, thread, clientIp, method, url, httpVersion, status, bytesToken, responseTimeToken] = aemMatch;
+    const parsedTimestamp = parseRequestTimestamp(timestamp);
+    const bytes = bytesToken !== '-' && !isNaN(parseInt(bytesToken, 10)) ? parseInt(bytesToken, 10) : 0;
+    const responseTime = responseTimeToken ? parseInt(responseTimeToken, 10) : 0;
+    return {
+      type: 'access',
+      timestamp: parsedTimestamp ? parsedTimestamp.toISOString().slice(0, 19) : timestamp,
+      rawTimestamp: timestamp,
+      parsedTimestamp,
+      thread,
+      threadId: thread,
+      clientIp,
+      method,
+      url,
+      httpVersion,
+      status: parseInt(status, 10),
+      bytes,
+      responseTime,
+      referrer: '',
+      userAgent: '',
+      pod: '',
+      direction: 'access',
+      rawLine: line
+    };
+  }
+
+  // Try Apache Combined / CLF format
+  const apacheMatch = trimmed.match(APACHE_ACCESS_PATTERN);
+  if (apacheMatch) {
+    const [, clientIp, timestamp, method, url, httpVersionRaw, status, bytesToken, referrer, userAgent, responseTimeToken] = apacheMatch;
+    const parsedTimestamp = parseRequestTimestamp(timestamp);
+    const httpVersion = httpVersionRaw ? (httpVersionRaw.startsWith('HTTP/') ? httpVersionRaw : `HTTP/${httpVersionRaw}`) : '';
+    const bytes = bytesToken && bytesToken !== '-' && !isNaN(parseInt(bytesToken, 10)) ? parseInt(bytesToken, 10) : 0;
+    const responseTime = responseTimeToken ? parseInt(responseTimeToken, 10) : 0;
+    return {
+      type: 'access',
+      timestamp: parsedTimestamp ? parsedTimestamp.toISOString().slice(0, 19) : timestamp,
+      rawTimestamp: timestamp,
+      parsedTimestamp,
+      thread: '',
+      threadId: '',
+      clientIp,
+      method,
+      url,
+      httpVersion,
+      status: parseInt(status, 10),
+      bytes,
+      responseTime,
+      referrer: referrer || '',
+      userAgent: userAgent || '',
+      pod: '',
+      direction: 'access',
+      rawLine: line
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Creates async generator for streaming access logs
+ * @param {string} filePath - Path to access log file
+ * @yields {Object} Parsed access entries
+ */
+async function* createAccessLogStream(filePath) {
+  const isGz = filePath.endsWith('.gz');
+  let stream;
+
+  if (isGz) {
+    const gzip = zlib.createGunzip();
+    const fileStream = fs.createReadStream(filePath);
+    fileStream.pipe(gzip);
+    stream = gzip;
+  } else {
+    stream = fs.createReadStream(filePath, { encoding: 'utf-8', highWaterMark: STREAM_HIGH_WATER_MARK });
+  }
+
+  const rl = readline.createInterface({ input: stream });
+  yield* createAccessLogStreamFromLines(rl);
+}
+
+async function* createAccessLogStreamFromLines(lines) {
+  for await (const line of lines) {
+    const parsed = parseAccessLine(line);
+    if (parsed) {
+      yield parsed;
+    }
+  }
+}
+
 /* === Request Log Parsing === */
 // Request logs track HTTP requests going through AEM dispatcher/publish
 // Format: bidirectional with -> (outbound) and <- (inbound) markers
@@ -463,28 +646,7 @@ function parseRequestLine(line) {
     };
   }
 
-  match = line.match(APACHE_ACCESS_PATTERN);
-  if (match) {
-    const [, clientIp, timestamp, method, url, httpVersion, status, , referrer, userAgent, responseTimeToken] = match;
-    const parsedTimestamp = parseRequestTimestamp(timestamp);
-    return {
-      type: 'access',
-      timestamp: parsedTimestamp ? parsedTimestamp.toISOString().slice(0, 19) : timestamp,
-      threadId: '',
-      method,
-      url,
-      httpVersion: httpVersion ? `HTTP/${httpVersion}` : '',
-      status: parseInt(status, 10),
-      responseTime: responseTimeToken ? parseInt(responseTimeToken, 10) : 0,
-      pod: '',
-      direction: 'access',
-      clientIp,
-      referrer: referrer || '',
-      userAgent: userAgent || ''
-    };
-  }
-
-  return null;
+  return parseAccessLine(line);
 }
 
 /**
@@ -631,6 +793,216 @@ async function* createCDNLogStreamFromLines(lines) {
   }
 }
 
+/* === Dispatcher Log Parsing === */
+
+/**
+ * Parses a single Dispatcher log line
+ * Format: [Day Mon DD HH:MM:SS YYYY] [LEVEL] [pid %d (tid %d)] <message>
+ * @param {string} line - Raw log line
+ * @returns {Object|null} Structured dispatcher entry or null
+ */
+function parseDispatcherLine(line) {
+  const trimmed = String(line || '').trim();
+  if (!trimmed) return null;
+
+  const match = trimmed.match(DISPATCHER_LINE_PATTERN);
+  if (!match) return null;
+
+  const [, timestamp, rawLevel, pidStr, tidStr, message] = match;
+  const level = DISPATCHER_LEVEL_MAP[rawLevel.toUpperCase()] || rawLevel.toUpperCase();
+  const pid = pidStr ? parseInt(pidStr, 10) : null;
+  const tid = tidStr ? parseInt(tidStr, 10) : null;
+  const parsedTimestamp = parseDispatcherTimestamp(timestamp);
+
+  let action = null;
+  let filterPath = null;
+  let filterAction = null;
+  let method = null;
+  let url = null;
+  let cache = null;
+  let cacheStatus = null;
+  let contentType = null;
+  let httpVersion = null;
+  let responseTime = null;
+  let farm = null;
+  let renderer = null;
+
+  // 1. Filter evaluation: Filter <path>: (ALLOW|BLOCK)
+  const filterMatch = message.match(/Filter\s+(\S+):\s*(ALLOW|BLOCK)/i);
+  if (filterMatch) {
+    filterPath = filterMatch[1];
+    filterAction = filterMatch[2].toUpperCase();
+    action = filterAction;
+  }
+
+  // 2. Request line: "METHOD <url> <http_version>" <cache-status> <content-type> <time>ms [<farm>/<renderer>]
+  const reqMatch = message.match(/^"([A-Z]+)\s+(\S+)\s+(HTTP\/[\d.]+)"\s*(.*?)\s*(\d+)ms\s+\[([^/\]]+)(?:\/([^\]]*))?\]/);
+  if (reqMatch) {
+    method = reqMatch[1];
+    url = reqMatch[2];
+    httpVersion = reqMatch[3];
+    const middle = reqMatch[4].trim();
+    responseTime = parseInt(reqMatch[5], 10);
+    farm = reqMatch[6];
+    renderer = reqMatch[7] !== undefined ? reqMatch[7] : null;
+
+    if (middle) {
+      const middleTokens = middle.split(/\s+/);
+      if (middleTokens.length >= 2) {
+        cacheStatus = middleTokens[0];
+        contentType = middleTokens.slice(1).join(' ');
+      } else if (middleTokens.length === 1 && middleTokens[0]) {
+        cacheStatus = middleTokens[0];
+      }
+    }
+    cache = cacheStatus;
+  }
+
+  // 3. Cache operations: touching statfile <path>, purging <path>, cache file <path> not found
+  const touchMatch = message.match(/touching statfile\s+(\S+)/i);
+  if (touchMatch) {
+    action = 'touch';
+    cache = 'touch';
+    url = touchMatch[1];
+  }
+
+  const purgeMatch = message.match(/purging\s+(\S+)/i);
+  if (purgeMatch) {
+    action = 'purge';
+    cache = 'purge';
+    url = purgeMatch[1];
+  }
+
+  const notFoundMatch = message.match(/cache file\s+(\S+)\s+not found/i);
+  if (notFoundMatch) {
+    action = 'not found';
+    cache = 'not found';
+    url = notFoundMatch[1];
+  }
+
+  return {
+    timestamp,
+    parsedTimestamp,
+    level,
+    pid,
+    tid,
+    message,
+    type: 'dispatcher',
+    action,
+    filterPath,
+    filterAction,
+    method,
+    url,
+    cache,
+    cacheStatus,
+    contentType,
+    httpVersion,
+    responseTime,
+    farm,
+    renderer,
+    rawLine: line
+  };
+}
+
+/**
+ * Creates async generator for streaming dispatcher logs
+ * @param {string} filePath - Path to dispatcher log file
+ * @yields {Object} Parsed dispatcher entries
+ */
+async function* createDispatcherLogStream(filePath) {
+  const isGz = filePath.endsWith('.gz');
+  let stream;
+
+  if (isGz) {
+    const gzip = zlib.createGunzip();
+    const fileStream = fs.createReadStream(filePath);
+    fileStream.pipe(gzip);
+    stream = gzip;
+  } else {
+    stream = fs.createReadStream(filePath, { encoding: 'utf-8', highWaterMark: STREAM_HIGH_WATER_MARK });
+  }
+
+  const rl = readline.createInterface({ input: stream });
+  yield* createDispatcherLogStreamFromLines(rl);
+}
+
+async function* createDispatcherLogStreamFromLines(lines) {
+  for await (const line of lines) {
+    const parsed = parseDispatcherLine(line);
+    if (parsed) {
+      yield parsed;
+    }
+  }
+}
+
+/* === Apache HTTPD Error Log Parsing === */
+
+/**
+ * Parses a single Apache HTTPD error log line
+ * Format: [Day Mon DD HH:MM:SS[.microsec] YYYY] [module:level] [pid %d:tid %d] [client %s:%d] (?:(AH\d{5}): )?(.*)
+ * @param {string} line - Raw log line
+ * @returns {Object|null} Structured HTTPD error entry or null
+ */
+function parseHttpdErrorLine(line) {
+  const trimmed = String(line || '').trim();
+  if (!trimmed) return null;
+
+  const match = trimmed.match(HTTPD_ERROR_PATTERN);
+  if (!match) return null;
+
+  const [, timestamp, module, level, pidStr, tidStr, clientIp, clientPortStr, errorCode, message] = match;
+  const parsedTimestamp = parseHttpdErrorTimestamp(timestamp);
+  const pid = pidStr ? parseInt(pidStr, 10) : null;
+  const tid = tidStr ? parseInt(tidStr, 10) : null;
+  const clientPort = clientPortStr ? parseInt(clientPortStr, 10) : null;
+
+  return {
+    timestamp,
+    parsedTimestamp,
+    module,
+    level,
+    pid,
+    tid,
+    clientIp: clientIp || null,
+    clientPort,
+    errorCode: errorCode || null,
+    message: message || '',
+    type: 'httpderror',
+    rawLine: line
+  };
+}
+
+/**
+ * Creates async generator for streaming Apache HTTPD error logs
+ * @param {string} filePath - Path to HTTPD error log file
+ * @yields {Object} Parsed HTTPD error entries
+ */
+async function* createHttpdErrorLogStream(filePath) {
+  const isGz = filePath.endsWith('.gz');
+  let stream;
+
+  if (isGz) {
+    const gzip = zlib.createGunzip();
+    const fileStream = fs.createReadStream(filePath);
+    fileStream.pipe(gzip);
+    stream = gzip;
+  } else {
+    stream = fs.createReadStream(filePath, { encoding: 'utf-8', highWaterMark: STREAM_HIGH_WATER_MARK });
+  }
+
+  const rl = readline.createInterface({ input: stream });
+  yield* createHttpdErrorLogStreamFromLines(rl);
+}
+
+async function* createHttpdErrorLogStreamFromLines(lines) {
+  for await (const line of lines) {
+    const parsed = parseHttpdErrorLine(line);
+    if (parsed) {
+      yield parsed;
+    }
+  }
+}
+
 /* === Log Type Detection === */
 // Auto-detection allows user to point at any log file without specifying type
 // Falls back to content inspection when filename is ambiguous
@@ -639,7 +1011,7 @@ async function* createCDNLogStreamFromLines(lines) {
  * Detects log file type from filename patterns or content inspection
  * Used to route parsing to correct handler without user specification
  * @param {string} filePath - Path to log file
- * @returns {Promise<string>} 'error', 'request', or 'cdn'
+ * @returns {Promise<string>} 'error', 'request', 'access', 'dispatcher', 'httpderror', or 'cdn'
  */
 function detectLogType(filePath) {
   return detectLogSignature(filePath).then(signature => signature.logType);
@@ -663,6 +1035,15 @@ async function detectLogTypeAndCreateStream(filePath, options = {}) {
 
     if (signature.logType === 'request') {
       return { logType: signature.logType, logFamily: signature.logFamily, stream: createRequestLogStream(filePath) };
+    }
+    if (signature.logType === 'access') {
+      return { logType: signature.logType, logFamily: signature.logFamily, stream: createAccessLogStream(filePath) };
+    }
+    if (signature.logType === 'dispatcher') {
+      return { logType: signature.logType, logFamily: signature.logFamily, stream: createDispatcherLogStream(filePath) };
+    }
+    if (signature.logType === 'httpderror') {
+      return { logType: signature.logType, logFamily: signature.logFamily, stream: createHttpdErrorLogStream(filePath) };
     }
     if (signature.logType === 'cdn') {
       return { logType: signature.logType, logFamily: signature.logFamily, stream: createCDNLogStream(filePath) };
@@ -711,6 +1092,15 @@ async function detectLogTypeAndCreateStream(filePath, options = {}) {
   if (logType === 'request') {
     return { logType, logFamily, stream: createRequestLogStreamFromLines(replayLines()) };
   }
+  if (logType === 'access') {
+    return { logType, logFamily, stream: createAccessLogStreamFromLines(replayLines()) };
+  }
+  if (logType === 'dispatcher') {
+    return { logType, logFamily, stream: createDispatcherLogStreamFromLines(replayLines()) };
+  }
+  if (logType === 'httpderror') {
+    return { logType, logFamily, stream: createHttpdErrorLogStreamFromLines(replayLines()) };
+  }
   if (logType === 'cdn') {
     return { logType, logFamily, stream: createCDNLogStreamFromLines(replayLines()) };
   }
@@ -720,7 +1110,7 @@ async function detectLogTypeAndCreateStream(filePath, options = {}) {
 
 /**
  * AEM Log Parser Module
- * Provides parsing for error logs, request logs, and CDN JSON logs
+ * Provides parsing for error logs, request logs, access logs, dispatcher logs, httpd error logs, and CDN JSON logs
  * @module parser
  */
 module.exports = { 
@@ -744,5 +1134,20 @@ module.exports = {
   detectLogTypeAndCreateStream,
   detectLogTypeFromLine,
   detectLogFamilyFromLine,
-  getLogTypeFromFileName
+  getLogTypeFromFileName,
+  parseDispatcherLine,
+  parseDispatcherTimestamp,
+  createDispatcherLogStream,
+  createDispatcherLogStreamFromLines,
+  parseHttpdErrorLine,
+  parseHttpdErrorTimestamp,
+  createHttpdErrorLogStream,
+  createHttpdErrorLogStreamFromLines,
+  parseAccessLine,
+  createAccessLogStream,
+  createAccessLogStreamFromLines,
+  DISPATCHER_LINE_PATTERN,
+  HTTPD_ERROR_PATTERN,
+  AEM_ACCESS_PATTERN,
+  APACHE_ACCESS_PATTERN
 };

@@ -4,7 +4,13 @@ const {
   parseErrorRequestContext,
   parseLogFile,
   parseAllLevels,
-  detectLogTypeFromLine
+  detectLogTypeFromLine,
+  detectLogFamilyFromLine,
+  getLogTypeFromFileName,
+  parseAccessLine,
+  createAccessLogStream,
+  createAccessLogStreamFromLines,
+  detectLogSignature
 } = require('../../src/parser');
 
 describe('parser - timestamp parsing', () => {
@@ -237,6 +243,138 @@ describe('parser - ISO format support (AEMaaCS)', () => {
   test('detectLogTypeFromLine returns null for malformed ISO-like line', () => {
     const line = '2026-03-29 Something *ERROR*';
     expect(detectLogTypeFromLine(line)).toBeNull();
+  });
+});
+
+describe('parser - access log parsing', () => {
+  test('parseAccessLine parses Apache combined format with response time', () => {
+    const line = '192.168.1.10 - - [29/Mar/2026:14:30:15 +0000] "GET /content/page.html HTTP/1.1" 200 4521 "https://example.com" "Mozilla/5.0" 150';
+    const entry = parseAccessLine(line);
+
+    expect(entry).not.toBeNull();
+    expect(entry.type).toBe('access');
+    expect(entry.clientIp).toBe('192.168.1.10');
+    expect(entry.method).toBe('GET');
+    expect(entry.url).toBe('/content/page.html');
+    expect(entry.httpVersion).toBe('HTTP/1.1');
+    expect(entry.status).toBe(200);
+    expect(entry.bytes).toBe(4521);
+    expect(entry.referrer).toBe('https://example.com');
+    expect(entry.userAgent).toBe('Mozilla/5.0');
+    expect(entry.responseTime).toBe(150);
+  });
+
+  test('parseAccessLine parses Apache CLF without referrer/user-agent', () => {
+    const line = '10.0.0.1 - - [29/Mar/2026:14:30:15 +0000] "POST /bin/query HTTP/1.1" 404 -';
+    const entry = parseAccessLine(line);
+
+    expect(entry).not.toBeNull();
+    expect(entry.type).toBe('access');
+    expect(entry.clientIp).toBe('10.0.0.1');
+    expect(entry.method).toBe('POST');
+    expect(entry.status).toBe(404);
+    expect(entry.bytes).toBe(0);
+    expect(entry.referrer).toBe('');
+    expect(entry.userAgent).toBe('');
+  });
+
+  test('parseAccessLine parses AEM internal RequestLog access line format', () => {
+    const line = '04/Apr/2026:00:00:06 +0000 [17980] 192.168.1.100 GET /content/site.html HTTP/1.1 200 4521 12ms';
+    const entry = parseAccessLine(line);
+
+    expect(entry).not.toBeNull();
+    expect(entry.type).toBe('access');
+    expect(entry.clientIp).toBe('192.168.1.100');
+    expect(entry.thread).toBe('17980');
+    expect(entry.method).toBe('GET');
+    expect(entry.url).toBe('/content/site.html');
+    expect(entry.httpVersion).toBe('HTTP/1.1');
+    expect(entry.status).toBe(200);
+    expect(entry.bytes).toBe(4521);
+    expect(entry.responseTime).toBe(12);
+  });
+
+  test('createAccessLogStreamFromLines streams access log entries', async () => {
+    const lines = [
+      '192.168.1.10 - - [29/Mar/2026:14:30:15 +0000] "GET /a.html HTTP/1.1" 200 100',
+      '192.168.1.11 - - [29/Mar/2026:14:30:16 +0000] "GET /b.html HTTP/1.1" 404 200'
+    ];
+    async function* gen() {
+      for (const l of lines) yield l;
+    }
+
+    const stream = createAccessLogStreamFromLines(gen());
+    const results = [];
+    for await (const entry of stream) {
+      results.push(entry);
+    }
+
+    expect(results.length).toBe(2);
+    expect(results[0].url).toBe('/a.html');
+    expect(results[1].url).toBe('/b.html');
+  });
+});
+
+describe('parser - filename, family, and type detection', () => {
+  test('getLogTypeFromFileName prioritizes dispatcher and httpderror', () => {
+    expect(getLogTypeFromFileName('dispatcher_aemdispatcher_2026-04-04.log')).toBe('dispatcher');
+    expect(getLogTypeFromFileName('dispatcher.log')).toBe('dispatcher');
+    expect(getLogTypeFromFileName('1796674-dispatcher-httpderror-2026-04-04.log')).toBe('httpderror');
+    expect(getLogTypeFromFileName('httpd_error.log')).toBe('httpderror');
+    expect(getLogTypeFromFileName('error_log')).toBe('httpderror');
+    expect(getLogTypeFromFileName('dispatcher_httpdaccess_2026-04-04.log')).toBe('access');
+    expect(getLogTypeFromFileName('author_aemaccess_2026-04-04.log')).toBe('access');
+    expect(getLogTypeFromFileName('access.log')).toBe('access');
+    expect(getLogTypeFromFileName('author_aemerror_2026-04-04.log')).toBe('error');
+    expect(getLogTypeFromFileName('error.log')).toBe('error');
+    expect(getLogTypeFromFileName('author_aemrequest_2026-04-04.log')).toBe('request');
+    expect(getLogTypeFromFileName('request.log')).toBe('request');
+    expect(getLogTypeFromFileName('author_cdn_2026-04-04.log')).toBe('cdn');
+  });
+
+  test('detectLogFamilyFromLine identifies all families', () => {
+    expect(detectLogFamilyFromLine('[Sun Oct 24 07:15:23 2026] [D] [pid 1234] msg')).toBe('aem-dispatcher');
+    expect(detectLogFamilyFromLine('[Fri Mar 29 14:30:15 2026] [proxy:error] [pid 1234:tid 5678] AH00898: err')).toBe('httpd-error');
+    expect(detectLogFamilyFromLine('04/Apr/2026:00:00:06 +0000 [17980] 192.168.1.100 GET /test HTTP/1.1 200 100 10')).toBe('aem-access');
+    expect(detectLogFamilyFromLine('192.168.1.1 - - [29/Mar/2026:14:30:15 +0000] "GET /test HTTP/1.1" 200 100')).toBe('apache-access');
+    expect(detectLogFamilyFromLine('04/Apr/2026:00:00:06 +0000 [17980] -> GET /test HTTP/1.1 [pod]')).toBe('aem-request');
+    expect(detectLogFamilyFromLine('29.03.2026 14:30:15.123 [qtp-1] *ERROR* [com.example.Logger] msg')).toBe('aem-error');
+    expect(detectLogFamilyFromLine('{"timestamp":"2026-04-04T00:00:00Z","status":200}')).toBe('cdn-json');
+  });
+
+  test('detectLogTypeFromLine matches new log types', () => {
+    expect(detectLogTypeFromLine('[Sun Oct 24 07:15:23 2026] [D] [pid 1234] msg')).toBe('dispatcher');
+    expect(detectLogTypeFromLine('[Fri Mar 29 14:30:15 2026] [proxy:error] [pid 1234:tid 5678] AH00898: err')).toBe('httpderror');
+    expect(detectLogTypeFromLine('192.168.1.1 - - [29/Mar/2026:14:30:15 +0000] "GET /test HTTP/1.1" 200 100')).toBe('access');
+    expect(detectLogTypeFromLine('04/Apr/2026:00:00:06 +0000 [17980] 192.168.1.100 GET /test HTTP/1.1 200 100 10')).toBe('access');
+  });
+
+  test('detectLogSignature detects signatures from file content', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sig-test-'));
+
+    const dispFile = path.join(tempDir, 'custom_log.log');
+    fs.writeFileSync(dispFile, '[Sun Oct 24 07:15:23 2026] [D] [pid 1234] msg\n', 'utf8');
+    const dispSig = await detectLogSignature(dispFile);
+    expect(dispSig.logType).toBe('dispatcher');
+    expect(dispSig.logFamily).toBe('aem-dispatcher');
+
+    const httpdFile = path.join(tempDir, 'custom_httpd.log');
+    fs.writeFileSync(httpdFile, '[Fri Mar 29 14:30:15 2026] [proxy:error] [pid 1234:tid 5678] AH00898: err\n', 'utf8');
+    const httpdSig = await detectLogSignature(httpdFile);
+    expect(httpdSig.logType).toBe('httpderror');
+    expect(httpdSig.logFamily).toBe('httpd-error');
+
+    const accessFile = path.join(tempDir, 'custom_access.log');
+    fs.writeFileSync(accessFile, '192.168.1.1 - - [29/Mar/2026:14:30:15 +0000] "GET /test HTTP/1.1" 200 100\n', 'utf8');
+    const accessSig = await detectLogSignature(accessFile);
+    expect(accessSig.logType).toBe('access');
+    expect(accessSig.logFamily).toBe('apache-access');
+
+    fs.rmSync(tempDir, { recursive: true, force: true });
   });
 });
 
