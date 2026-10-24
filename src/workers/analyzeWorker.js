@@ -3,6 +3,7 @@ const { analyzeAllInOnePass } = require('../services/errorLogService');
 const { analyzeRequestLog } = require('../services/requestLogService');
 const { analyzeCDNLog } = require('../services/cdnLogService');
 const { analyzeDispatcherLog } = require('../services/dispatcherLogService');
+const { analyzeHttpdErrorLog } = require('../services/httpdErrorLogService');
 
 async function run() {
   const onProgress = (payload) => {
@@ -23,6 +24,12 @@ async function run() {
 
   if (workerData.service === 'dispatcher') {
     const payload = await analyzeDispatcherLog(workerData.filePath, onProgress, { disableWorker: true });
+    parentPort.postMessage({ type: 'result', payload });
+    return;
+  }
+
+  if (workerData.service === 'httpderror') {
+    const payload = await analyzeHttpdErrorLog(workerData.filePath, onProgress, { disableWorker: true });
     parentPort.postMessage({ type: 'result', payload });
     return;
   }
