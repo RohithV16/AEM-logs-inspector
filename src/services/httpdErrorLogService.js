@@ -402,7 +402,7 @@ function buildHttpdErrorFilter(filters = {}) {
       if (entryCode !== targetErrorCode) return false;
     }
 
-    if (targetClientIp && targetClientIp !== 'ALL') {
+    if (targetClientIp && String(targetClientIp).toUpperCase() !== 'ALL') {
       if (entry.clientIp !== targetClientIp) return false;
     }
 
