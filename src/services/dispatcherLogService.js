@@ -162,17 +162,25 @@ async function analyzeDispatcherLogFromStream(stream, filePath, onProgress) {
         responseTimeCount++;
         if (entry.responseTime > 500) slowRequests++;
 
-        slowestRequests.push({
+        const requestItem = {
           method: entry.method,
           url: entry.url,
           responseTime: entry.responseTime,
           farm: entry.farm,
           renderer: entry.renderer,
           timestamp: entry.timestamp
-        });
+        };
+
+        if (slowestRequests.length < 10) {
+          slowestRequests.push(requestItem);
+          slowestRequests.sort((a, b) => b.responseTime - a.responseTime);
+        } else if (entry.responseTime > slowestRequests[9].responseTime) {
+          slowestRequests[9] = requestItem;
+          slowestRequests.sort((a, b) => b.responseTime - a.responseTime);
+        }
       }
 
-      const urlKey = entry.url;
+      const urlKey = entry.url.split('?')[0];
       if (!urlStats[urlKey]) {
         urlStats[urlKey] = { count: 0, totalTime: 0, timeCount: 0 };
       }
@@ -477,8 +485,10 @@ function buildDispatcherFilter(filters = {}) {
  */
 async function countAndExtractDispatcherEntriesFromStream(stream, filters = {}, page = 1, perPage = 50) {
   const filter = typeof filters === 'function' ? filters : buildDispatcherFilter(filters);
+  const safePage = Math.max(1, parseInt(page, 10) || 1);
+  const safePerPage = Math.max(1, parseInt(perPage, 10) || 50);
   const entries = [];
-  let skipped = (page - 1) * perPage;
+  let skipped = (safePage - 1) * safePerPage;
   let total = 0;
 
   for await (const entry of stream) {
@@ -486,7 +496,7 @@ async function countAndExtractDispatcherEntriesFromStream(stream, filters = {}, 
       total++;
       if (skipped > 0) {
         skipped--;
-      } else if (entries.length < perPage) {
+      } else if (entries.length < safePerPage) {
         entries.push(entry);
       }
     }
