@@ -122,6 +122,55 @@ function printAnalysisPayload(payload) {
     return;
   }
 
+  if (payload.logType === 'dispatcher') {
+    console.log('--- Summary ---');
+    console.log(`Total Events:    ${payload.summary.totalEvents}`);
+    console.log(`Total Requests:  ${payload.summary.totalRequests}`);
+    console.log(`Total Errors:    ${payload.summary.totalErrors}`);
+    console.log(`Total Warnings:  ${payload.summary.totalWarnings}`);
+    console.log('\n--- Filter Rules ---');
+    const allowed = payload.filterRules ? payload.filterRules.allowed : payload.summary.allowedRequests;
+    const blocked = payload.filterRules ? payload.filterRules.blocked : payload.summary.blockedRequests;
+    console.log(`Allowed:         ${allowed}`);
+    console.log(`Blocked:         ${blocked}`);
+    console.log('\n--- Cache Performance ---');
+    console.log(`Hits:            ${payload.summary.cacheHits}`);
+    console.log(`Misses:          ${payload.summary.cacheMisses}`);
+    console.log(`Hit Ratio:       ${payload.summary.cacheHitRatio}%`);
+    console.log('\n--- Top Requested URLs ---');
+    (payload.topUrls || []).slice(0, 10).forEach((entry, index) => {
+      console.log(`${index + 1}. [${entry.count}x] ${entry.url}`);
+    });
+    console.log('\n--- Slowest Requests ---');
+    (payload.slowestRequests || []).slice(0, 10).forEach((entry, index) => {
+      console.log(`${index + 1}. [${entry.responseTime}ms] ${entry.url || entry.rawLine}`);
+    });
+    console.log('');
+    return;
+  }
+
+  if (payload.logType === 'httpderror') {
+    console.log('--- Summary ---');
+    console.log(`Total Entries:   ${payload.summary.totalEntries}`);
+    console.log(`Total Errors:    ${payload.summary.totalErrors}`);
+    console.log(`Total Warnings:  ${payload.summary.totalWarnings}`);
+    console.log(`Total Notices:   ${payload.summary.totalNotices}`);
+    console.log('\n--- Top Error Codes ---');
+    (payload.errorCodes || []).slice(0, 10).forEach((entry, index) => {
+      console.log(`${index + 1}. [${entry.count}x] ${entry.code}`);
+    });
+    console.log('\n--- Top Modules ---');
+    (payload.modules || []).slice(0, 10).forEach((entry, index) => {
+      console.log(`${index + 1}. [${entry.count}x] ${entry.module}`);
+    });
+    console.log('\n--- Top Recurring Errors ---');
+    (payload.groupedMessages || []).slice(0, 10).forEach((entry, index) => {
+      console.log(`${index + 1}. [${entry.count}x] ${entry.message.substring(0, 120)}`);
+    });
+    console.log('');
+    return;
+  }
+
   console.log('--- Summary ---');
   console.log(`Total Errors:    ${payload.summary.totalErrors}`);
   console.log(`Total Warnings:  ${payload.summary.totalWarnings}`);
@@ -256,5 +305,6 @@ if (require.main === module) {
 module.exports = {
   parseArgs,
   parseFlags,
+  printAnalysisPayload,
   run
 };

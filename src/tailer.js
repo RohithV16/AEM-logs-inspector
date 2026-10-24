@@ -1,5 +1,13 @@
 const fs = require('fs');
-const { detectLogTypeFromLine, parseLine, parseRequestLine, parseCDNLine } = require('./parser');
+const {
+  detectLogTypeFromLine,
+  parseLine,
+  parseRequestLine,
+  parseCDNLine,
+  parseDispatcherLine,
+  parseHttpdErrorLine,
+  parseAccessLine
+} = require('./parser');
 
 function normalizeTailEntry(line) {
   const rawLine = String(line || '').trim();
@@ -14,15 +22,36 @@ function normalizeTailEntry(line) {
     parsed = parseRequestLine(rawLine);
   } else if (logType === 'cdn') {
     parsed = parseCDNLine(rawLine);
+  } else if (logType === 'dispatcher') {
+    parsed = parseDispatcherLine(rawLine);
+  } else if (logType === 'httpderror') {
+    parsed = parseHttpdErrorLine(rawLine);
+  } else if (logType === 'access') {
+    parsed = parseAccessLine(rawLine);
   }
 
   if (parsed) {
-    return {
+    const entry = {
       ...parsed,
       parsed: true,
       logType,
       rawLine
     };
+
+    if (!entry.message) {
+      if (logType === 'httpderror') {
+        const modLevel = entry.module && entry.level ? `[${entry.module}:${entry.level}]` : '';
+        const code = entry.errorCode ? `${entry.errorCode}:` : '';
+        const parts = [modLevel, code].filter(Boolean);
+        entry.message = parts.length > 0 ? parts.join(' ') : rawLine;
+      } else if (logType === 'access' || logType === 'request') {
+        entry.message = [entry.method, entry.url, entry.status].filter(Boolean).join(' ').trim() || rawLine;
+      } else {
+        entry.message = rawLine;
+      }
+    }
+
+    return entry;
   }
 
   return {

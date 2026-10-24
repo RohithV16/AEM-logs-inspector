@@ -9,6 +9,8 @@ const errorLogService = require('./services/errorLogService');
 const { extractExceptionNames } = errorLogService;
 const requestLogService = require('./services/requestLogService');
 const cdnLogService = require('./services/cdnLogService');
+const dispatcherLogService = require('./services/dispatcherLogService');
+const httpdErrorLogService = require('./services/httpdErrorLogService');
 const { isSafeRegex } = require('./utils/regex');
 
 /**
@@ -542,6 +544,12 @@ const extractCDNPage = cdnLogService.extractCDNPage;
 const countAndExtractCDNEntries = cdnLogService.countAndExtractCDNEntries;
 const analyzeRequestLog = requestLogService.analyzeRequestLog;
 const analyzeCDNLog = cdnLogService.analyzeCDNLog;
+const analyzeDispatcherLog = dispatcherLogService.analyzeDispatcherLog;
+const buildDispatcherFilter = dispatcherLogService.buildDispatcherFilter;
+const countAndExtractDispatcherEntries = dispatcherLogService.countAndExtractDispatcherEntries;
+const analyzeHttpdErrorLog = httpdErrorLogService.analyzeHttpdErrorLog;
+const buildHttpdErrorFilter = httpdErrorLogService.buildHttpdErrorFilter;
+const countAndExtractHttpdErrorEntries = httpdErrorLogService.countAndExtractHttpdErrorEntries;
 
 /**
  * AEM Log Analyzer Module
@@ -591,5 +599,11 @@ module.exports = {
   countAndExtractCDNEntries,
   analyzeRequestLog,
   analyzeCDNLog,
+  analyzeDispatcherLog,
+  analyzeHttpdErrorLog,
+  buildDispatcherFilter,
+  buildHttpdErrorFilter,
+  countAndExtractDispatcherEntries,
+  countAndExtractHttpdErrorEntries,
   detectLogType
 };

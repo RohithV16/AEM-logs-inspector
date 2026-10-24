@@ -2,6 +2,8 @@ const { detectLogSignature, detectLogTypeAndCreateStream } = require('../parser'
 const { analyzeAllInOnePass, analyzeAllInOnePassFromStream } = require('./errorLogService');
 const { analyzeRequestLog, analyzeRequestLogFromStream } = require('./requestLogService');
 const { analyzeCDNLog, analyzeCDNLogFromStream } = require('./cdnLogService');
+const { analyzeDispatcherLog, analyzeDispatcherLogFromStream } = require('./dispatcherLogService');
+const { analyzeHttpdErrorLog, analyzeHttpdErrorLogFromStream } = require('./httpdErrorLogService');
 
 async function analyzeResolvedLogFile(filePath, onProgress) {
   const signature = await detectLogSignature(filePath);
@@ -24,6 +26,14 @@ async function analyzeResolvedLogFile(filePath, onProgress) {
     result = stream
       ? await analyzeCDNLogFromStream(stream, filePath, onProgress)
       : await analyzeCDNLog(filePath, onProgress);
+  } else if (logType === 'dispatcher') {
+    result = stream
+      ? await analyzeDispatcherLogFromStream(stream, filePath, onProgress)
+      : await analyzeDispatcherLog(filePath, onProgress);
+  } else if (logType === 'httpderror') {
+    result = stream
+      ? await analyzeHttpdErrorLogFromStream(stream, filePath, onProgress)
+      : await analyzeHttpdErrorLog(filePath, onProgress);
   } else {
     result = stream
       ? await analyzeAllInOnePassFromStream(stream, filePath, onProgress)
@@ -75,6 +85,45 @@ function buildAnalysisResponse(logType, result, metadata = {}) {
       pops: result.pops,
       hosts: result.hosts,
       timeline: result.timeline
+    };
+  }
+
+  if (logType === 'dispatcher') {
+    return {
+      success: true,
+      logType: 'dispatcher',
+      logFamily: metadata.logFamily || 'aem-dispatcher',
+      supported: true,
+      detectedBy: metadata.detectedBy || '',
+      summary: result.summary,
+      filterRules: result.filterRules,
+      farms: result.farms,
+      renderers: result.renderers,
+      cacheStatuses: result.cacheStatuses,
+      topUrls: result.topUrls,
+      slowestRequests: result.slowestRequests,
+      timeline: result.timeline,
+      filterOptions: result.filterOptions,
+      results: result.results
+    };
+  }
+
+  if (logType === 'httpderror') {
+    return {
+      success: true,
+      logType: 'httpderror',
+      logFamily: metadata.logFamily || 'httpd-error',
+      supported: true,
+      detectedBy: metadata.detectedBy || '',
+      summary: result.summary,
+      levels: result.levels,
+      modules: result.modules,
+      errorCodes: result.errorCodes,
+      clientIps: result.clientIps,
+      groupedMessages: result.groupedMessages,
+      timeline: result.timeline,
+      filterOptions: result.filterOptions,
+      results: result.results
     };
   }
 

@@ -280,3 +280,19 @@ describe('analyzer - buildErrorFilterStats', () => {
     expect(stats.hourlyHeatmap).toBeDefined();
   });
 });
+
+describe('analyzer - dispatcher and httpd error re-exports', () => {
+  const analyzer = require('../../src/analyzer');
+
+  test('re-exports dispatcher log service functions', () => {
+    expect(typeof analyzer.analyzeDispatcherLog).toBe('function');
+    expect(typeof analyzer.buildDispatcherFilter).toBe('function');
+    expect(typeof analyzer.countAndExtractDispatcherEntries).toBe('function');
+  });
+
+  test('re-exports httpd error log service functions', () => {
+    expect(typeof analyzer.analyzeHttpdErrorLog).toBe('function');
+    expect(typeof analyzer.buildHttpdErrorFilter).toBe('function');
+    expect(typeof analyzer.countAndExtractHttpdErrorEntries).toBe('function');
+  });
+});
