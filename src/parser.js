@@ -42,7 +42,7 @@ const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(
 const APACHE_ACCESS_PATTERN = /^(\S+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+(\S+?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3})\s+(\S+)(?:\s+"([^"]*)"\s+"([^"]*)")?(?:\s+(\d+)(?:ms|us)?)?$/;
 const AEM_ACCESS_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\s+\[([^\]]+)\]\s+(\S+)\s+(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS|[A-Z]+)\s+(\S+)\s+(HTTP\/[\d.]+)\s+(\d{3})\s+(\S+)(?:\s+(\d+)(?:ms)?)?$/;
 const DISPATCHER_LINE_PATTERN = /^\[([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\]\s+\[([A-Za-z]+)\]\s+\[pid\s+(\d+)(?:\s+\(tid\s+(\d+)\))?\]\s+(.*)$/;
-const HTTPD_ERROR_PATTERN = /^\[([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+\d{4})\]\s+\[([a-zA-Z0-9_.-]+):([a-zA-Z]+)\]\s+\[pid\s+(\d+)(?::tid\s+(\d+))?\](?:\s+\[client\s+([^:\]]+)(?::(\d+))?\])?\s+(?:(AH\d{5}):\s+)?(.*)$/;
+const HTTPD_ERROR_PATTERN = /^\[([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+\d{4})\]\s+\[([a-zA-Z0-9_.-]+):([a-zA-Z]+)\]\s+\[pid\s+(\d+)(?::tid\s+(\d+))?\](?:\s+\[client\s+(\[[^\]]+\](?::\d+)?|[^\]]+)\])?\s+(?:(AH\d{5}):\s+)?(.*)$/;
 const ERROR_LOG_REQUEST_CONTEXT_PATTERN = /(?:^|]\s)(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS)\s+(\S+)\s+HTTP\/[\d.]+$/;
 const STREAM_HIGH_WATER_MARK = 512 * 1024;
 const MAX_SIGNATURE_SAMPLE_LINES = 3;
@@ -226,9 +226,6 @@ function parseErrorRequestContext(context) {
 function getLogTypeFromFileName(filePath) {
   const fileName = String(filePath || '').toLowerCase();
 
-  if (fileName.includes('aemdispatcher') || fileName.includes('dispatcher.log')) {
-    return 'dispatcher';
-  }
   if (fileName.includes('httpderror') || fileName.includes('httpd_error') || fileName.includes('error_log')) {
     return 'httpderror';
   }
@@ -240,14 +237,16 @@ function getLogTypeFromFileName(filePath) {
   ) {
     return 'access';
   }
+  if (fileName.includes('aemdispatcher') || fileName.includes('dispatcher')) {
+    return 'dispatcher';
+  }
   if (fileName.includes('aemerror') || fileName.includes('error') || fileName.includes('_error')) {
     return 'error';
   }
   if (
     fileName.includes('aemrequest') ||
     fileName.includes('request') ||
-    fileName.includes('_request') ||
-    fileName.includes('dispatcher')
+    fileName.includes('_request')
   ) {
     return 'request';
   }
@@ -950,11 +949,38 @@ function parseHttpdErrorLine(line) {
   const match = trimmed.match(HTTPD_ERROR_PATTERN);
   if (!match) return null;
 
-  const [, timestamp, module, level, pidStr, tidStr, clientIp, clientPortStr, errorCode, message] = match;
+  const [, timestamp, module, level, pidStr, tidStr, clientToken, errorCode, message] = match;
   const parsedTimestamp = parseHttpdErrorTimestamp(timestamp);
   const pid = pidStr ? parseInt(pidStr, 10) : null;
   const tid = tidStr ? parseInt(tidStr, 10) : null;
-  const clientPort = clientPortStr ? parseInt(clientPortStr, 10) : null;
+
+  let clientIp = null;
+  let clientPort = null;
+  if (clientToken) {
+    const trimmedClient = clientToken.trim();
+    if (trimmedClient.startsWith('[')) {
+      const bracketEnd = trimmedClient.indexOf(']');
+      if (bracketEnd > 0) {
+        clientIp = trimmedClient.slice(1, bracketEnd);
+        const rest = trimmedClient.slice(bracketEnd + 1);
+        if (rest.startsWith(':')) {
+          clientPort = parseInt(rest.slice(1), 10) || null;
+        }
+      } else {
+        clientIp = trimmedClient;
+      }
+    } else if (trimmedClient.includes(':')) {
+      const parts = trimmedClient.split(':');
+      if (parts.length > 2) {
+        clientIp = trimmedClient;
+      } else {
+        clientIp = parts[0];
+        clientPort = parseInt(parts[1], 10) || null;
+      }
+    } else {
+      clientIp = trimmedClient;
+    }
+  }
 
   return {
     timestamp,
@@ -963,7 +989,7 @@ function parseHttpdErrorLine(line) {
     level,
     pid,
     tid,
-    clientIp: clientIp || null,
+    clientIp,
     clientPort,
     errorCode: errorCode || null,
     message: message || '',

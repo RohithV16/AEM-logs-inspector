@@ -55,6 +55,27 @@ describe('HTTPD Error Log Parser - parseHttpdErrorLine', () => {
     expect(parsed.rawLine).toBe(line);
   });
 
+  test('parses IPv6 client address with port correctly', () => {
+    const line = '[Fri Mar 29 14:30:15.123456 2026] [proxy:error] [pid 1234:tid 5678] [client [2001:db8::1]:52123] AH00898: Error from IPv6 client';
+    const parsed = parseHttpdErrorLine(line);
+
+    expect(parsed).not.toBeNull();
+    expect(parsed.clientIp).toBe('2001:db8::1');
+    expect(parsed.clientPort).toBe(52123);
+    expect(parsed.errorCode).toBe('AH00898');
+    expect(parsed.message).toBe('Error from IPv6 client');
+  });
+
+  test('parses unbracketed IPv6 client address correctly', () => {
+    const line = '[Fri Mar 29 14:30:15.123456 2026] [ssl:warn] [pid 1234:tid 5678] [client 2001:db8::1] AH02042: HTTP request over SSL';
+    const parsed = parseHttpdErrorLine(line);
+
+    expect(parsed).not.toBeNull();
+    expect(parsed.clientIp).toBe('2001:db8::1');
+    expect(parsed.clientPort).toBeNull();
+    expect(parsed.errorCode).toBe('AH02042');
+  });
+
   test('parses various modules and log levels (e.g. ssl:warn, core:notice, mpm_event:info)', () => {
     const sslLine = '[Fri Mar 29 14:30:15 2026] [ssl:warn] [pid 1234:tid 5678] [client 10.0.0.1:443] AH01909: RSA certificate is configured';
     const parsedSsl = parseHttpdErrorLine(sslLine);
