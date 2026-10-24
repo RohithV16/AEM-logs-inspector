@@ -3,7 +3,15 @@ const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
 const readline = require('readline');
-const { detectLogSignature, detectLogTypeFromLine, parseLine, parseRequestLine, parseCDNLine } = require('../parser');
+const {
+  detectLogSignature,
+  detectLogTypeFromLine,
+  parseLine,
+  parseRequestLine,
+  parseCDNLine,
+  parseDispatcherLine,
+  parseHttpdErrorLine
+} = require('../parser');
 const { isAllowedLogFile } = require('../utils/files');
 
 const AIO_BINARY = 'aio';
@@ -64,8 +72,15 @@ function mockAioExecution(args) {
       stdout: JSON.stringify([
         { service: 'author', name: 'aemerror' },
         { service: 'author', name: 'aemrequest' },
+        { service: 'author', name: 'httpderror' },
+        { service: 'author', name: 'httpdaccess' },
         { service: 'publish', name: 'aemerror' },
-        { service: 'publish', name: 'aemrequest' }
+        { service: 'publish', name: 'aemrequest' },
+        { service: 'publish', name: 'httpderror' },
+        { service: 'publish', name: 'httpdaccess' },
+        { service: 'dispatcher', name: 'aemdispatcher' },
+        { service: 'dispatcher', name: 'httpderror' },
+        { service: 'dispatcher', name: 'httpdaccess' }
       ]),
       stderr: ''
     });
@@ -392,6 +407,10 @@ function parseTailEntry(rawLine) {
     parsed = parseRequestLine(line);
   } else if (detectedLogType === 'cdn') {
     parsed = parseCDNLine(line);
+  } else if (detectedLogType === 'dispatcher') {
+    parsed = parseDispatcherLine(line);
+  } else if (detectedLogType === 'httpderror') {
+    parsed = parseHttpdErrorLine(line);
   }
 
   if (parsed) {
@@ -979,6 +998,7 @@ function getEstimatedDateRange(days = 1) {
 }
 
 module.exports = {
+  mockAioExecution,
   buildDownloadCommand,
   buildTailCommand,
   getAioCommandPreview,

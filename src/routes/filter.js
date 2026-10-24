@@ -1,13 +1,31 @@
 /* === Imports === */
 const express = require('express');
-const { detectLogTypeAndCreateStream, parseLogFile, createLogStream, createRequestLogStream, createCDNLogStream } = require('../parser');
+const {
+  detectLogTypeAndCreateStream,
+  parseLogFile,
+  createLogStream,
+  createRequestLogStream,
+  createCDNLogStream,
+  createDispatcherLogStream,
+  createHttpdErrorLogStream
+} = require('../parser');
 const { buildEntryFilter, buildRequestFilter, buildCDNFilter } = require('../services/errorLogService');
 const { buildRequestFilter: buildRequestFilterSvc } = require('../services/requestLogService');
 const { buildCDNFilter: buildCDNFilterSvc } = require('../services/cdnLogService');
+const { buildDispatcherFilter, analyzeDispatcherLogFromStream } = require('../services/dispatcherLogService');
+const { buildHttpdErrorFilter, analyzeHttpdErrorLogFromStream } = require('../services/httpdErrorLogService');
 const { analyzeEntries, getSummaryFromEntries, getTimelineData, filterAndAnalyzeStream, buildErrorFilterStats, getTrendComparison } = require('../analyzer');
 const { validateFilePath, sanitizeErrorMessage, shouldUseStream } = require('../utils/files');
 const { MAX_FILE_SIZE } = require('../utils/constants');
 const { isSafeRegex } = require('../utils/regex');
+
+async function* applyFilterToStream(inputStream, filterFn) {
+  for await (const entry of inputStream) {
+    if (filterFn(entry)) {
+      yield entry;
+    }
+  }
+}
 
 /**
  * Creates the filter router with endpoints for filtered log analysis
@@ -144,6 +162,49 @@ function createFilterRouter() {
           countries,
           pops,
           hosts
+        });
+      }
+
+      /* Dispatcher log filtering */
+      if (logType === 'dispatcher') {
+        const dispatcherFilters = filters || {};
+        const filter = buildDispatcherFilter(dispatcherFilters);
+        const dispatcherStream = stream || createDispatcherLogStream(targetPath);
+        const filteredStream = applyFilterToStream(dispatcherStream, filter);
+        const analysis = await analyzeDispatcherLogFromStream(filteredStream);
+
+        return res.json({
+          success: true,
+          logType: 'dispatcher',
+          summary: analysis.summary,
+          filterRules: analysis.filterRules,
+          farms: analysis.farms,
+          renderers: analysis.renderers,
+          cacheStatuses: analysis.cacheStatuses,
+          topUrls: analysis.topUrls,
+          slowestRequests: analysis.slowestRequests,
+          timeline: analysis.timeline
+        });
+      }
+
+      /* HTTPD Error log filtering */
+      if (logType === 'httpderror') {
+        const httpdFilters = filters || {};
+        const filter = buildHttpdErrorFilter(httpdFilters);
+        const httpdStream = stream || createHttpdErrorLogStream(targetPath);
+        const filteredStream = applyFilterToStream(httpdStream, filter);
+        const analysis = await analyzeHttpdErrorLogFromStream(filteredStream);
+
+        return res.json({
+          success: true,
+          logType: 'httpderror',
+          summary: analysis.summary,
+          levels: analysis.levels,
+          modules: analysis.modules,
+          errorCodes: analysis.errorCodes,
+          clientIps: analysis.clientIps,
+          groupedMessages: analysis.groupedMessages,
+          timeline: analysis.timeline
         });
       }
       
