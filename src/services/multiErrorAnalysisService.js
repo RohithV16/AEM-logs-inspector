@@ -304,7 +304,8 @@ function buildBatchFiltersFromBody(body = {}) {
     minTtfb,
     maxTtfb,
     minTtlb,
-    maxTtlb
+    maxTtlb,
+    cacheStatus
   } = body;
 
   return overlayFilters({ ...(filters || {}) }, {
@@ -331,7 +332,12 @@ function buildBatchFiltersFromBody(body = {}) {
     // aliases here keeps the table, the filtered summary and the CSV in step.
     minResponseTime: minResponseTime ?? minTime,
     maxResponseTime: maxResponseTime ?? maxTime,
-    cache,
+    /* LOG-TYPES.md §6 publishes `cache`/`cacheStatus` as one vocabulary pair and
+       the CDN payload advertises the chips under `cacheStatuses`. Only `cache`
+       was forwarded, so a `cacheStatus` selection (top level or inside
+       `filters`) reached the matcher empty and every row came back with
+       success:true while /api/filter and /api/raw-events filtered. */
+    cache: cache || cacheStatus || (filters || {}).cacheStatus,
     country: clientCountry || country,
     pop,
     host,
