@@ -34,9 +34,58 @@ function getTimestampValue(timestamp) {
   return Number.isNaN(value) ? 0 : value;
 }
 
+const BUCKET_MONTHS = {
+  Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06',
+  Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12'
+};
+
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+/**
+ * Derives the canonical hourly key (YYYY-MM-DD HH) from the wall clock written
+ * in the line, for every timestamp dialect the parsers emit.
+ *
+ * Slicing the raw string to 13 characters only worked for ISO timestamps. The
+ * AEM request log ("29/Mar/2026:00:05:00 +0000") collapsed hours 00-09 into
+ * "29/Mar/2026:0" and the dispatcher/HTTPD dialect ("Sun Mar 29 00:07:00 2026")
+ * into "Sun Mar 29 00" — so a mixed batch reported several parallel "hourly"
+ * timelines and the heatmap keyed days as "Sun Mar 29". Bucketing from the
+ * written fields keeps every type in the same axis (LOG-TYPES.md §1.1).
+ * @param {string} timestamp
+ * @returns {string|null} "YYYY-MM-DD HH" or null when the shape is unknown
+ */
 function getHourBucket(timestamp) {
-  if (!timestamp || typeof timestamp !== 'string' || timestamp.length < 13) return null;
-  return timestamp.substring(0, 13);
+  if (!timestamp || typeof timestamp !== 'string') return null;
+
+  const text = timestamp.trim();
+
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]} ${iso[4]}`;
+
+  // AEM error log: 29.03.2026 00:00:00.000
+  const errorLog = text.match(/^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):/);
+  if (errorLog) return `${errorLog[3]}-${errorLog[2]}-${errorLog[1]} ${errorLog[4]}`;
+
+  // CLF / Cloud Manager: 29/Mar/2026:00:00:00 +0000
+  const clf = text.match(/^(\d{1,2})\/([A-Za-z]{3})\/(\d{4}):(\d{2})/);
+  if (clf && BUCKET_MONTHS[clf[2]]) {
+    return `${clf[3]}-${BUCKET_MONTHS[clf[2]]}-${pad2(clf[1])} ${clf[4]}`;
+  }
+
+  // Apache classic: "Sun Mar 29 00:00:00 2026", optionally bracketed, with an
+  // optional microsecond fraction.
+  const apache = text.match(/^\[?[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):\d{2}:\d{2}(?:\.\d+)?\s+(\d{4})\]?$/);
+  if (apache && BUCKET_MONTHS[apache[1]]) {
+    return `${apache[4]}-${BUCKET_MONTHS[apache[1]]}-${pad2(apache[2])} ${apache[3]}`;
+  }
+
+  // Unknown shape: fall back to the parsed instant in UTC so the bucket does
+  // not shift with the host zone.
+  const value = getTimestampValue(text);
+  if (!value) return null;
+  return new Date(value).toISOString().slice(0, 13).replace('T', ' ');
 }
 
 function getSeverityForEntry(entry, logType) {

@@ -3729,7 +3729,13 @@ function renderCharts(timeline, loggerDist, hourlyHeatmap, threadDist) {
       onClick: (e, elements) => {
         if (elements.length > 0) {
           const dateLabel = dates[elements[0].index];
-          const [dd, mm, yyyy] = dateLabel.split('.');
+          // Error-only analyses key the timeline "DD.MM.YYYY HH"; batch and the
+          // dispatcher/HTTPD services key it "YYYY-MM-DD HH". Accept both so the
+          // drill-down lands on the bucket that was clicked.
+          const isoDay = dateLabel.match(/^(\d{4})-(\d{2})-(\d{2})/);
+          const [dd, mm, yyyy] = isoDay
+            ? [isoDay[3], isoDay[2], isoDay[1]]
+            : dateLabel.split('.');
           startDate.value = formatDateTimeForDisplay(`${yyyy}-${mm}-${dd} 00:00`);
           endDate.value = formatDateTimeForDisplay(`${yyyy}-${mm}-${dd} 23:59`);
           applyRawEventFilters();

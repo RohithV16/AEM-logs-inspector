@@ -11,7 +11,7 @@ const {
 const { listLogTypes } = require('../logTypes');
 const { resolveAnalysisTargets } = require('../utils/files');
 const { buildAdvancedMatcher } = require('./searchBuilder');
-const { buildCorrelationData, normalizeCorrelationEvent, getTimestampValue, buildFilterOptionsFromStats } = require('./correlationService');
+const { buildCorrelationData, normalizeCorrelationEvent, getTimestampValue, getHourBucket, buildFilterOptionsFromStats } = require('./correlationService');
 const { normalizeMessage } = require('../grouper');
 const { extractExceptionNames } = require('./errorLogService');
 const { categorizeError } = require('../categorizer');
@@ -154,7 +154,7 @@ function trackErrorEntry(tracker, entry) {
   }
 
   if (entry.timestamp) {
-    const hour = entry.timestamp.substring(0, 13);
+    const hour = getHourBucket(entry.timestamp);
     incrementTimelineBucket(tracker.timeline, hour, {
       total: 1,
       ERROR: entry.level === 'ERROR' ? 1 : 0,
@@ -181,7 +181,7 @@ function trackRequestEntry(tracker, entry) {
   }
 
   if (entry.timestamp) {
-    const hour = entry.timestamp.substring(0, 13);
+    const hour = getHourBucket(entry.timestamp);
     incrementTimelineBucket(tracker.timeline, hour, {
       requests: 1,
       errors: entry.status >= 400 ? 1 : 0,
@@ -213,7 +213,7 @@ function trackCDNEntry(tracker, entry) {
   }
 
   if (entry.timestamp) {
-    const hour = entry.timestamp.substring(0, 13);
+    const hour = getHourBucket(entry.timestamp);
     incrementTimelineBucket(tracker.timeline, hour, {
       requests: 1,
       errors: entry.status >= 400 ? 1 : 0,
@@ -240,7 +240,7 @@ function trackAccessEntry(tracker, entry) {
   }
 
   if (entry.timestamp) {
-    const hour = entry.timestamp.substring(0, 13);
+    const hour = getHourBucket(entry.timestamp);
     incrementTimelineBucket(tracker.timeline, hour, {
       requests: 1,
       errors: entry.status >= 400 ? 1 : 0,
@@ -273,7 +273,7 @@ function trackDispatcherEntry(tracker, entry) {
   }
 
   if (entry.timestamp) {
-    const hour = entry.timestamp.substring(0, 13);
+    const hour = getHourBucket(entry.timestamp);
     incrementTimelineBucket(tracker.timeline, hour, {
       total: 1,
       requests: entry.url ? 1 : 0,
@@ -317,7 +317,7 @@ function trackHttpdErrorEntry(tracker, entry) {
   }
 
   if (entry.timestamp) {
-    const hour = entry.timestamp.substring(0, 13);
+    const hour = getHourBucket(entry.timestamp);
     incrementTimelineBucket(tracker.timeline, hour, {
       total: 1,
       ERROR: isError ? 1 : 0,
@@ -462,15 +462,15 @@ function collectMergedErrorStats(stats, event) {
     addMergedCount(stats.categories, categorizeError(message, logger));
   }
 
-  if (event.timestamp) {
-    const hour = event.timestamp.substring(0, 13);
-    if (!stats.timeline[hour]) stats.timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
-    stats.timeline[hour].total++;
-    if (level === 'ERROR') stats.timeline[hour].ERROR++;
-    if (level === 'WARN') stats.timeline[hour].WARN++;
+  const hourKey = event.hour || getHourBucket(event.timestamp);
+  if (hourKey) {
+    if (!stats.timeline[hourKey]) stats.timeline[hourKey] = { ERROR: 0, WARN: 0, total: 0 };
+    stats.timeline[hourKey].total++;
+    if (level === 'ERROR') stats.timeline[hourKey].ERROR++;
+    if (level === 'WARN') stats.timeline[hourKey].WARN++;
 
-    const date = event.timestamp.substring(0, 10);
-    const hourNumber = Number(event.timestamp.substring(11, 13));
+    const date = hourKey.slice(0, 10);
+    const hourNumber = Number(hourKey.slice(-2));
     stats.hourlyHeatmap.days.add(date);
     if (!Number.isNaN(hourNumber)) {
       if (!stats.hourlyHeatmap.heatmap[hourNumber]) stats.hourlyHeatmap.heatmap[hourNumber] = {};

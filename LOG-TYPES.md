@@ -154,6 +154,16 @@ the Apache `Mon Mar 30 09:12:33.123456 2026` form (microseconds made
 Before this wiring, a four-file batch of error + access + dispatcher + apache
 logs reported events only from the error log.
 
+Hourly buckets are keyed `YYYY-MM-DD HH` from the wall clock written in the
+line, for every dialect (`29/Mar/2026:05:10:01 +0000`, `05.04.2026 00:00:00.000`,
+`Sun Mar 29 14:21:00 2026`, ISO, and the microsecond Apache form). Slicing the
+raw timestamp to 13 characters only worked for ISO: a CLF hour collapsed 00–09
+into `29/Mar/2026:0`, the dispatch form bucketed into `Sun Mar 29 00`, the
+heatmap keyed its columns `Sun Mar 29` and its hour as `NaN`, and `hourOfDay`
+could never match those events. `getHourBucket()` in `correlationService` is the
+single derivation; batch trackers, the merged timeline, the heatmap and the
+correlation timeline all use it, so a mixed batch reports one axis.
+
 ## 7. Adding a type
 
 1. Add a definition to `LOG_TYPE_DEFINITIONS` in `src/logTypes.js` (logType,
