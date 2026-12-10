@@ -116,12 +116,20 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
 
   /* Calculate response time percentiles after sorting.
      Percentiles help identify latency outliers that average would mask -
-     p99 is particularly important for SLA compliance. */
+     p99 is particularly important for SLA compliance.
+     Nearest-rank: the p-th percentile is the ceil(p*n)-th smallest value, so
+     Math.floor(n*p) must not be used directly — it returns rank floor(n*p)+1
+     and reports p95 as the maximum for any file with <= 20 timed records. */
   responseTimes.sort((a, b) => a - b);
-  const avgResponseTime = totalRequests > 0 ? Math.round(totalResponseTime / responseTimes.length) : 0;
-  const p50 = responseTimes.length > 0 ? responseTimes[Math.floor(responseTimes.length * 0.5)] : 0;
-  const p95 = responseTimes.length > 0 ? responseTimes[Math.floor(responseTimes.length * 0.95)] : 0;
-  const p99 = responseTimes.length > 0 ? responseTimes[Math.floor(responseTimes.length * 0.99)] : 0;
+  const nearestRank = (sorted, p) => {
+    if (!sorted.length) return 0;
+    const rank = Math.ceil(p * sorted.length) - 1;
+    return sorted[Math.min(Math.max(rank, 0), sorted.length - 1)];
+  };
+  const avgResponseTime = responseTimes.length > 0 ? Math.round(totalResponseTime / responseTimes.length) : 0;
+  const p50 = nearestRank(responseTimes, 0.5);
+  const p95 = nearestRank(responseTimes, 0.95);
+  const p99 = nearestRank(responseTimes, 0.99);
 
   const result = {
     summary: {

@@ -185,11 +185,14 @@ Example:
 ```
 
 ### AEM Request Logs
-Outbound requests and inbound responses with timing information.
+Outbound requests and inbound responses with timing information. The trailing
+`[cm-p…-aem-…]` pod is a Cloud Manager node id and is optional: classic AEM 6.5
+`request.log` lines end at the HTTP version.
 
 Example:
 ```
-16.03.2026 14:30:15.123 - - [16/Mar/2026:14:30:15 +0000] "GET /content/page.html HTTP/1.1" 200 1234
+16/Mar/2026:14:30:15 +0000 [1234] -> GET /content/page.html HTTP/1.1
+16/Mar/2026:14:30:15 +0000 [1234] <- 200 text/html 33ms
 ```
 
 ### Apache Access Logs

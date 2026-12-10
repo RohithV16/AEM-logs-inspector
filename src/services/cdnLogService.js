@@ -124,8 +124,11 @@ async function analyzeCDNLogFromStream(stream, filePath, onProgress) {
   /* Sort timing data for percentile calculations */
   ttfbTimes.sort((a, b) => a - b);
   ttlbTimes.sort((a, b) => a - b);
-  const avgTtfb = totalRequests > 0 ? Math.round(totalTtfb / ttfbTimes.length) : 0;
-  const avgTtlb = totalRequests > 0 ? Math.round(totalTtlb / ttlbTimes.length) : 0;
+  // Guard on the timing sample, not the request count: a CDN export can carry
+  // requests with no timing fields at all, and dividing by the empty array
+  // produced NaN in the CLI and null in the API (issue #21).
+  const avgTtfb = ttfbTimes.length > 0 ? Math.round(totalTtfb / ttfbTimes.length) : 0;
+  const avgTtlb = ttlbTimes.length > 0 ? Math.round(totalTtlb / ttlbTimes.length) : 0;
 
   /* Calculate cache hit ratio - critical CDN performance metric.
      Both HIT and TCP_HIT indicate cache was served; MISS and TCP_MISS indicate origin fetch.

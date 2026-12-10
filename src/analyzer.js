@@ -493,36 +493,66 @@ function getThreadDistribution(entries) {
  * @param {number} days - Number of days to analyze (default 7)
  * @returns {Object} {trend: daily counts, totalErrors, totalWarnings}
  */
+/**
+ * Parses a log timestamp into a Date for the trend comparison.
+ * AEM error logs use DD.MM.YYYY; comparing those strings lexicographically
+ * against an ISO cutoff dropped every entry, and bucketing by
+ * `timestamp.substring(0,10)` produced "05.04.2026" keys (issue #23).
+ * @param {string} value
+ * @returns {Date|null} null when the format is not recognised
+ */
+function parseTrendTimestamp(value) {
+  if (!value) return null;
+  const text = String(value).trim();
+
+  const aem = text.match(/^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?/);
+  if (aem) {
+    const ms = (aem[7] || '000').padEnd(3, '0');
+    return new Date(`${aem[3]}-${aem[2]}-${aem[1]}T${aem[4]}:${aem[5]}:${aem[6]}.${ms}Z`);
+  }
+
+  const normalized = text.includes('T') && !text.includes('Z') && !text.includes('+')
+    ? `${text}Z`
+    : text;
+  const parsed = new Date(normalized);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 async function getTrendComparison(filePath, days = 7) {
   const stream = createLogStream(filePath);
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - days);
-  const cutoffStr = cutoff.toISOString().substring(0, 10);
-  
+  const cutoffTime = cutoff.getTime();
+
   const daily = {};
   let totalErrors = 0;
   let totalWarnings = 0;
-  
+
   for await (const entry of stream) {
-    // Only count entries within the time window
-    if (entry.timestamp && entry.timestamp >= cutoffStr) {
-      const date = entry.timestamp.substring(0, 10);
-      if (!daily[date]) daily[date] = { errors: 0, warnings: 0 };
-      
-      if (entry.level === 'ERROR') {
-        daily[date].errors++;
-        totalErrors++;
-      } else if (entry.level === 'WARN') {
-        daily[date].warnings++;
-        totalWarnings++;
-      }
+    // Compare parsed Dates: entries whose timestamp cannot be parsed are kept
+    // (the previous behaviour), everything else must be inside the window.
+    const entryDate = parseTrendTimestamp(entry.timestamp);
+    if (entryDate && entryDate.getTime() < cutoffTime) continue;
+
+    const date = entryDate
+      ? entryDate.toISOString().slice(0, 10)
+      : String(entry.timestamp || '').slice(0, 10);
+    if (!date) continue;
+    if (!daily[date]) daily[date] = { errors: 0, warnings: 0 };
+
+    if (entry.level === 'ERROR') {
+      daily[date].errors++;
+      totalErrors++;
+    } else if (entry.level === 'WARN') {
+      daily[date].warnings++;
+      totalWarnings++;
     }
   }
-  
+
   const trend = Object.entries(daily)
     .map(([date, data]) => ({ date, ...data }))
     .sort((a, b) => a.date.localeCompare(b.date));
-  
+
   return { trend, totalErrors, totalWarnings };
 }
 

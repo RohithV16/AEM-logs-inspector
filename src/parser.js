@@ -32,14 +32,15 @@ const LOG_PATTERN_ISO = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\s+\*(\w+
 /* === Request, Access, Dispatcher, and HTTPD Patterns === */
 /**
  * Outbound request line: timestamp [thread-id] -> METHOD URL HTTP/version [pod]
- * Used by AEM request logs to track outgoing requests from dispatcher/publish
+ * The trailing `[pod]` is a Cloud Manager node id; classic AEM 6.5 request.log
+ * lines end at the HTTP version, so the bracket is optional (issue #20).
  */
-const REQUEST_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(\d+)\] -> (HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS) (\S+) (HTTP\/[\d.]+) \[([^\]]+)\]$/;
+const REQUEST_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(\d+)\] -> (HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS) (\S+) (HTTP\/[\d.]+)(?: \[([^\]]+)\])?$/;
 /**
  * Inbound response line: timestamp [thread-id] <- STATUS content-type response-time-ms [pod]
- * Used to capture response status and timing from AEM instances
+ * Used to capture response status and timing from AEM instances. Pod optional, as above.
  */
-const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(\d+)\] <- (\d{3}) (.+?) (\d+)ms \[([^\]]+)\]$/;
+const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(\d+)\] <- (\d{3}) (.+?) (\d+)ms(?: \[([^\]]+)\])?$/;
 /**
  * Apache access log (Common/Combined/CLF, plus `%D`-style timing).
  * Group 1 accepts an X-Forwarded-For chain ("client, proxy1, proxy2") because
@@ -50,7 +51,17 @@ const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(
  */
 const APACHE_ACCESS_PATTERN = /^("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+(\S+?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3})\s+(\S+)(?:\s+"([^"]*)"\s+"([^"]*)")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
 const AEM_ACCESS_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\s+\[([^\]]+)\]\s+(\S+)\s+(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS|[A-Z]+)\s+(\S+)\s+(HTTP\/[\d.]+)\s+(\d{3})\s+(\S+)(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
-const DISPATCHER_LINE_PATTERN = /^\[([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\]\s+\[([A-Za-z]+)\]\s+\[pid\s+(\d+)(?:\s+\(tid\s+(\d+)\))?\]\s+(.*)$/;
+/**
+ * Dispatcher log line. Two timestamp dialects are in use:
+ *   classic AEM  — `[Sun Mar 29 00:00:00 2026] [I] [pid 1 (tid 2)] message`
+ *   Cloud Manager / AMS — `[17/Jul/2020:23:48:06 +0000] [I] [cm-p…-publish-…] message`
+ * and the second bracket may be absent entirely (AMS samples), so it is optional
+ * and classified in parseDispatcherLine as pid/tid or pod (issue #19).
+ */
+const DISPATCHER_TIMESTAMP_PATTERN = '(?:[A-Za-z]{3}\\s+[A-Za-z]{3}\\s+\\d{1,2}\\s+\\d{2}:\\d{2}:\\d{2}\\s+\\d{4}|\\d{1,2}\\/[A-Za-z]{3}\\/\\d{4}:\\d{2}:\\d{2}:\\d{2}(?:\\s+[+-]\\d{4})?)';
+const DISPATCHER_LINE_PATTERN = new RegExp(
+  `^\\[(${DISPATCHER_TIMESTAMP_PATTERN})\\]\\s+\\[([A-Za-z]+)\\]\\s+(?:\\[([^\\]]*)\\]\\s+)?(.*)$`
+);
 const HTTPD_ERROR_PATTERN = /^\[([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+\d{4})\]\s+\[([a-zA-Z0-9_.-]+):([a-zA-Z0-9]+)\]\s+\[pid\s+(\d+)(?::tid\s+(\d+))?\](?:\s+\[client\s+(\[[^\]]+\](?::\d+)?|[^\]]+)\])?\s+(?:(AH\d{5}):\s+)?(.*)$/;
 const ERROR_LOG_REQUEST_CONTEXT_PATTERN = /(?:^|]\s)(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS)\s+(\S+)\s+HTTP\/[\d.]+$/;
 const STREAM_HIGH_WATER_MARK = 512 * 1024;
@@ -105,15 +116,38 @@ function parseTimestamp(timestampStr) {
 function parseRequestTimestamp(ts) {
   const match = String(ts || '').trim().match(/^(\d{2})\/(\w{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-]\d{4})$/);
   if (!match) return null;
-  const [, day, mon, year, hour, min, sec] = match;
+  const [, day, mon, year, hour, min, sec, zone] = match;
   const month = MONTH_NAMES_MAP[mon];
   if (month === undefined) return null;
-  return new Date(year, month, parseInt(day, 10), parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10));
+  // The zone is part of the line, so honour it: building a local Date from the
+  // wall-clock text shifted every access/request/dispatcher timestamp by the
+  // host's offset (IST on a developer machine, UTC on CI).
+  const offsetMinutes = (zone[0] === '-' ? -1 : 1) * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(3, 5)));
+  return new Date(Date.UTC(
+    parseInt(year, 10), month, parseInt(day, 10),
+    parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10)
+  ) - offsetMinutes * 60 * 1000);
 }
 
 function parseDispatcherTimestamp(ts) {
   if (!ts) return null;
-  const match = String(ts).trim().match(/^([A-Za-z]{3})\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})$/);
+  const value = String(ts).trim();
+  // Cloud Manager / AMS dispatcher logs use the CLF timestamp, with the zone
+  // optional ([29/Nov/2022:01:31:49] appears in AMS samples).
+  const clf = value.match(/^(\d{1,2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2})(?:\s+([+-]\d{4}))?$/);
+  if (clf) {
+    const [, day, mon, year, hour, min, sec, zone] = clf;
+    const month = MONTH_NAMES_MAP[mon];
+    if (month === undefined) return null;
+    if (zone) {
+      return parseRequestTimestamp(`${day}/${mon}/${year}:${hour}:${min}:${sec} ${zone}`);
+    }
+    // No zone: treat as local, matching the classic dispatcher timestamp.
+    return new Date(parseInt(year, 10), month, parseInt(day, 10),
+      parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10));
+  }
+
+  const match = value.match(/^([A-Za-z]{3})\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})$/);
   if (!match) {
     const d = new Date(ts);
     return isNaN(d.getTime()) ? null : d;
@@ -797,7 +831,7 @@ function parseRequestLine(line) {
       method: match[3],
       url: match[4],
       httpVersion: match[5],
-      pod: match[6],
+      pod: match[6] || '',
       direction: 'outbound'
     };
   }
@@ -812,7 +846,7 @@ function parseRequestLine(line) {
       status: parseInt(match[3]),
       contentType: match[4],
       responseTime: parseInt(match[5]),  // Critical for performance analysis
-      pod: match[6],
+      pod: match[6] || '',
       direction: 'inbound'
     };
   }
@@ -868,6 +902,8 @@ async function* createRequestLogStreamFromLines(lines) {
         const completeEntry = {
           ...request,
           ...parsed,
+          // The classic request.log has no pod at all; keep whichever half has one.
+          pod: request.pod || parsed.pod || '',
           type: 'combined_request'
         };
         pendingRequests.delete(parsed.threadId);
@@ -979,10 +1015,23 @@ function parseDispatcherLine(line) {
   const match = trimmed.match(DISPATCHER_LINE_PATTERN);
   if (!match) return null;
 
-  const [, timestamp, rawLevel, pidStr, tidStr, message] = match;
+  const [, timestamp, rawLevel, bracketToken, message] = match;
   const level = DISPATCHER_LEVEL_MAP[rawLevel.toUpperCase()] || rawLevel.toUpperCase();
-  const pid = pidStr ? parseInt(pidStr, 10) : null;
-  const tid = tidStr ? parseInt(tidStr, 10) : null;
+
+  // The bracket after the level is either "pid 1 (tid 2)" (classic AEM) or a pod
+  // name (Cloud Manager / AMS). Both forms appear in real dispatcher logs.
+  let pid = null;
+  let tid = null;
+  let pod = '';
+  if (bracketToken) {
+    const pidMatch = bracketToken.match(/^pid\s+(\d+)(?:\s+\(tid\s+(\d+)\))?$/);
+    if (pidMatch) {
+      pid = parseInt(pidMatch[1], 10);
+      tid = pidMatch[2] ? parseInt(pidMatch[2], 10) : null;
+    } else {
+      pod = bracketToken.trim();
+    }
+  }
   const parsedTimestamp = parseDispatcherTimestamp(timestamp);
 
   let action = null;
@@ -997,6 +1046,8 @@ function parseDispatcherLine(line) {
   let responseTime = null;
   let farm = null;
   let renderer = null;
+  let status = null;
+  let requestAction = null;
 
   // 1. Filter evaluation: Filter <path>: (ALLOW|BLOCK)
   const filterMatch = message.match(/Filter\s+(\S+):\s*(ALLOW|BLOCK)/i);
@@ -1006,25 +1057,54 @@ function parseDispatcherLine(line) {
     action = filterAction;
   }
 
-  // 2. Request line: "METHOD <url> <http_version>" <cache-status> <content-type> <time>ms [<farm>/<renderer>]
-  const reqMatch = message.match(/^"([A-Z]+)\s+(\S+)\s+(HTTP\/[\d.]+)"\s*(.*?)\s*(\d+)ms\s+\[([^/\]]+)(?:\/([^\]]*))?\]/);
+  // 2. Request line. Two dialects:
+  //    classic: "METHOD url HTTP/x.y" <cache> <content-type> <time>ms [farm/renderer]
+  //    CM/AMS : "METHOD url" - 475ms [farm/0] [action miss] "host"   (status and
+  //             HTTP version can be absent, durations can be negative)
+  const reqMatch = message.match(/^"([A-Z]+)\s+(\S+?)(?:\s+(HTTP\/[\d.]+))?"\s*(.*)$/);
   if (reqMatch) {
     method = reqMatch[1];
     url = reqMatch[2];
-    httpVersion = reqMatch[3];
-    const middle = reqMatch[4].trim();
-    responseTime = parseInt(reqMatch[5], 10);
-    farm = reqMatch[6];
-    renderer = reqMatch[7] !== undefined ? reqMatch[7] : null;
+    httpVersion = reqMatch[3] || '';
+    const rest = reqMatch[4] || '';
 
-    if (middle) {
-      const middleTokens = middle.split(/\s+/);
-      if (middleTokens.length >= 2) {
-        cacheStatus = middleTokens[0];
-        contentType = middleTokens.slice(1).join(' ');
-      } else if (middleTokens.length === 1 && middleTokens[0]) {
-        cacheStatus = middleTokens[0];
+    const actionMatch = rest.match(/\[action\s*([a-z]+)\]/i);
+    if (actionMatch) requestAction = actionMatch[1].toLowerCase();
+
+    const farmMatch = rest.match(/\[(?!action)([^\/\]\s]+)(?:\/([^\]]*))?\]/i);
+    if (farmMatch) {
+      farm = farmMatch[1];
+      renderer = farmMatch[2] !== undefined ? farmMatch[2] : null;
+    }
+
+    const durationMatch = rest.match(/(-?\d+(?:\.\d+)?)ms\b/);
+    if (durationMatch) responseTime = Number(durationMatch[1]);
+
+    // Tokens outside brackets/timings/quotes: status, cache status, content type.
+    const cleaned = rest
+      .replace(/"[^"]*"/g, ' ')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/-?\d+(?:\.\d+)?ms\b/g, ' ');
+    const cacheTokens = new Set(['HIT', 'MISS', 'PASS', 'REVALIDATED', 'REVALIDATE', 'EXPIRED', 'STALE', 'BYPASS']);
+    const tokens = cleaned.split(/\s+/).filter(Boolean);
+    for (let index = 0; index < tokens.length; index++) {
+      const token = tokens[index];
+      if (token === '-') {
+        // Classic dispatcher writes "-" where the cache status would be; CM/AMS
+        // writes it where the HTTP status would be. The difference is whether a
+        // content type follows.
+        if (index < tokens.length - 1 && !cacheStatus) cacheStatus = '-';
+        continue;
       }
+      if (status === null && /^\d{3}$/.test(token)) {
+        status = Number(token);
+        continue;
+      }
+      if (!cacheStatus && cacheTokens.has(token.toUpperCase())) {
+        cacheStatus = token.toUpperCase();
+        continue;
+      }
+      if (!contentType) contentType = token;
     }
     cache = cacheStatus;
   }
@@ -1057,13 +1137,16 @@ function parseDispatcherLine(line) {
     level,
     pid,
     tid,
+    pod,
     message,
     type: 'dispatcher',
     action,
     filterPath,
     filterAction,
+    requestAction,
     method,
     url,
+    status,
     cache,
     cacheStatus,
     contentType,

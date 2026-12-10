@@ -55,6 +55,15 @@ function createFilterRouter() {
   /* Apply filters to log entries and return aggregated statistics */
   router.post('/filter', async (req, res) => {
     const { filePath, filters } = req.body;
+
+    // startDate/endDate are the dashboard/documentation names for the error-log
+    // date bounds; buildEntryFilter speaks from/to. Normalise once, before either
+    // branch runs, so the bound is actually applied instead of silently dropped
+    // (issue #24). The values are still validated by the error branch below.
+    if (filters) {
+      if (!filters.from && filters.startDate) filters.from = filters.startDate;
+      if (!filters.to && filters.endDate) filters.to = filters.endDate;
+    }
     
     try {
       let targetPath;
