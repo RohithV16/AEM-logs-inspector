@@ -100,6 +100,24 @@ const HTTPD_ERROR_PATTERN = new RegExp(
   + '(?:\\[((?:client\\s+(?:\\[[^\\]]+\\](?::\\d+)?|[^\\]]+))|[^\\[\\]]+)\\]\\s*)?'
   + '(?:(AH\\d{5}):\\s*)?(.*)$'
 );
+/**
+ * Apache 2.2 error line — the same record without the `module:` prefix and
+ * without the `[pid N:tid N]` bracket:
+ *
+ *   [Wed Oct 11 14:32:52 2000] [error] [client 127.0.0.1] client denied by server configuration
+ *
+ * Apache writes these severity tokens in lower case, always. That is what keeps
+ * the shape apart from a dispatcher record (`[I]`, `[E]`, `[WARN]` are upper
+ * case), so the bare token is matched case-sensitively here: without it these
+ * lines scored as `dispatcher` and produced events whose `pod` was the client
+ * address ("client 127.0.0.1").
+ */
+const HTTPD_ERROR_LEGACY_PATTERN = new RegExp(
+  '^\\[?([A-Za-z]{3}\\s+[A-Za-z]{3}\\s+\\d{1,2}\\s+\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?\\s+\\d{4})\\]?\\s+'
+  + '\\[(emerg|alert|crit|error|warn|notice|info|debug|trace\\d+)\\]\\s*'
+  + '(?:\\[((?:client\\s+(?:\\[[^\\]]+\\](?::\\d+)?|[^\\]]+))|[^\\[\\]]+)\\]\\s*)?'
+  + '(?:(AH\\d{5}):\\s*)?(.*)$'
+);
 const ERROR_LOG_REQUEST_CONTEXT_PATTERN = /(?:^|]\s)(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS)\s+(\S+)\s+HTTP\/[\d.]+$/;
 const STREAM_HIGH_WATER_MARK = 512 * 1024;
 
@@ -483,8 +501,11 @@ function scoreLogFamilies(lines) {
     const line = String(rawLine || '').trim();
     if (!line) continue;
 
+    // HTTPD before dispatcher: an Apache 2.2 error line (`[error] [client …]`)
+    // also satisfies the generic dispatcher shape, so testing dispatcher first
+    // routed whole error logs to the dispatcher parser.
+    if (HTTPD_ERROR_PATTERN.test(line) || HTTPD_ERROR_LEGACY_PATTERN.test(line)) { counts.httpderror++; seenRecord = true; considered++; continue; }
     if (DISPATCHER_LINE_PATTERN.test(line)) { counts.dispatcher++; seenRecord = true; considered++; continue; }
-    if (HTTPD_ERROR_PATTERN.test(line)) { counts.httpderror++; seenRecord = true; considered++; continue; }
     if (ACCESS_LINE_PATTERN.test(line)) {
       counts.access++;
       if (IS_CLOUD_MANAGER_POD.test(line)) aemAccess++; else apacheAccess++;
@@ -1256,8 +1277,55 @@ async function* createDispatcherLogStreamFromLines(lines) {
 /* === Apache HTTPD Error Log Parsing === */
 
 /**
+ * Splits the third bracket of an Apache error record into client and pod.
+ * Cloud Manager writes the pod where Apache writes `client ip:port`, so a token
+ * that does not start with `client ` is the pod and never a client address.
+ * @param {string} clientToken
+ * @returns {{clientIp: string|null, clientPort: number|null, pod: string}}
+ */
+function parseHttpdClientToken(clientToken) {
+  let clientIp = null;
+  let clientPort = null;
+  let pod = '';
+  if (!clientToken) return { clientIp, clientPort, pod };
+
+  const trimmedClient = clientToken.trim();
+  const clientMatch = trimmedClient.match(/^client\s+(.*)$/i);
+  if (!clientMatch) {
+    // Cloud Manager writes the pod where Apache writes the client.
+    return { clientIp, clientPort, pod: trimmedClient };
+  }
+
+  const clientValue = clientMatch[1].trim();
+  if (clientValue.startsWith('[')) {
+    const bracketEnd = clientValue.indexOf(']');
+    if (bracketEnd > 0) {
+      clientIp = clientValue.slice(1, bracketEnd);
+      const rest = clientValue.slice(bracketEnd + 1);
+      if (rest.startsWith(':')) {
+        clientPort = parseInt(rest.slice(1), 10) || null;
+      }
+    } else {
+      clientIp = clientValue;
+    }
+  } else if (clientValue.includes(':')) {
+    const parts = clientValue.split(':');
+    if (parts.length > 2) {
+      clientIp = clientValue;
+    } else {
+      clientIp = parts[0];
+      clientPort = parseInt(parts[1], 10) || null;
+    }
+  } else {
+    clientIp = clientValue;
+  }
+  return { clientIp, clientPort, pod };
+}
+
+/**
  * Parses a single Apache HTTPD error log line
  * Format: [Day Mon DD HH:MM:SS[.microsec] YYYY] [module:level] [pid %d:tid %d] [client %s:%d] (?:(AH\d{5}): )?(.*)
+ * Apache 2.2 omits `module:` and the pid bracket — see HTTPD_ERROR_LEGACY_PATTERN.
  * @param {string} line - Raw log line
  * @returns {Object|null} Structured HTTPD error entry or null
  */
@@ -1266,48 +1334,27 @@ function parseHttpdErrorLine(line) {
   if (!trimmed) return null;
 
   const match = trimmed.match(HTTPD_ERROR_PATTERN);
-  if (!match) return null;
+  let timestamp;
+  let module = null;
+  let level;
+  let pidStr = null;
+  let tidStr = null;
+  let clientToken;
+  let errorCode;
+  let message;
 
-  const [, timestamp, module, level, pidStr, tidStr, clientToken, errorCode, message] = match;
+  if (match) {
+    [, timestamp, module, level, pidStr, tidStr, clientToken, errorCode, message] = match;
+  } else {
+    const legacy = trimmed.match(HTTPD_ERROR_LEGACY_PATTERN);
+    if (!legacy) return null;
+    [, timestamp, level, clientToken, errorCode, message] = legacy;
+  }
+
   const parsedTimestamp = parseHttpdErrorTimestamp(timestamp);
   const pid = pidStr ? parseInt(pidStr, 10) : null;
   const tid = tidStr ? parseInt(tidStr, 10) : null;
-
-  let clientIp = null;
-  let clientPort = null;
-  let pod = '';
-  if (clientToken) {
-    const trimmedClient = clientToken.trim();
-    const clientMatch = trimmedClient.match(/^client\s+(.*)$/i);
-    if (!clientMatch) {
-      // Cloud Manager writes the pod where Apache writes the client.
-      pod = trimmedClient;
-    } else {
-      const clientValue = clientMatch[1].trim();
-      if (clientValue.startsWith('[')) {
-        const bracketEnd = clientValue.indexOf(']');
-        if (bracketEnd > 0) {
-          clientIp = clientValue.slice(1, bracketEnd);
-          const rest = clientValue.slice(bracketEnd + 1);
-          if (rest.startsWith(':')) {
-            clientPort = parseInt(rest.slice(1), 10) || null;
-          }
-        } else {
-          clientIp = clientValue;
-        }
-      } else if (clientValue.includes(':')) {
-        const parts = clientValue.split(':');
-        if (parts.length > 2) {
-          clientIp = clientValue;
-        } else {
-          clientIp = parts[0];
-          clientPort = parseInt(parts[1], 10) || null;
-        }
-      } else {
-        clientIp = clientValue;
-      }
-    }
-  }
+  const { clientIp, clientPort, pod } = parseHttpdClientToken(clientToken);
 
   return {
     timestamp,

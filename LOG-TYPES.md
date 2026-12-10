@@ -52,10 +52,15 @@ Formats are not one shape each; the parser accepts the dialects documented below
   URL instead of dropping it, and a quoted field may contain Apache's `\"` /
   `\\` escapes.
 - **HTTPD error** — Apache 2.4 `[Day Mon DD HH:MM:SS.micro YYYY] [module:level]
-  [pid N:tid N] [client ip:port] AHnnnnn: message` and the Cloud Manager form
+  [pid N:tid N] [client ip:port] AHnnnnn: message`, the Cloud Manager form
   `Fri Jul 17 02:19:48.093820 2020 [mpm_worker:notice] [pid 1:tid …] [cm-p…]
-  AH00292: …` — the timestamp may be unbracketed and the third bracket is the pod
-  rather than the client.
+  AH00292: …` (the timestamp may be unbracketed and the third bracket is the pod
+  rather than the client), and the Apache 2.2 shape `[Wed Oct 11 14:32:52 2000]
+  [error] [client 127.0.0.1] message` — no `module:` prefix, no pid bracket. The
+  bare severity tokens are matched in lower case, which is how they are told
+  apart from a dispatcher record (`[I]`, `[E]`, `[WARN]`); an error log in that
+  shape used to score as `dispatcher` and produce events whose `pod` was the
+  client address.
 - **Request** — `31/Mar/2009:11:32:57 +0200 [379] -> GET /path HTTP/1.1` (AEM 6.5)
   and `29/Apr/2020:19:14:21 +0000 [137] > POST /path HTTP/1.1 [cm-p…]` (Cloud
   Service): both arrows, pod optional.

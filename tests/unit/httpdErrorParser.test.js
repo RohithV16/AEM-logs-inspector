@@ -117,6 +117,20 @@ describe('HTTPD Error Log Parser - parseHttpdErrorLine', () => {
     expect(parsed.message).toBe('Generic custom error occurred without AH code');
   });
 
+  test('parses the Apache 2.2 error shape (no module prefix, no pid bracket)', () => {
+    const line = '[Wed Oct 11 14:32:52 2000] [error] [client 127.0.0.1] client denied by server configuration: /export/home/live/ap/htdocs/test';
+    const parsed = parseHttpdErrorLine(line);
+
+    expect(parsed).not.toBeNull();
+    expect(parsed.module).toBeNull();
+    expect(parsed.level).toBe('error');
+    expect(parsed.pid).toBeNull();
+    expect(parsed.tid).toBeNull();
+    expect(parsed.clientIp).toBe('127.0.0.1');
+    expect(parsed.pod).toBe('');
+    expect(parsed.message).toBe('client denied by server configuration: /export/home/live/ap/htdocs/test');
+  });
+
   test('returns null for non-httpd error lines', () => {
     expect(parseHttpdErrorLine('29.03.2026 14:30:15.123 [qtp-1] *ERROR* [com.example.Logger] Test')).toBeNull();
     expect(parseHttpdErrorLine('[Sun Oct 24 07:15:23 2026] [D] [pid 1234] Dispatcher log')).toBeNull();

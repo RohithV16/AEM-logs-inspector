@@ -123,6 +123,7 @@ describe('content-scored detection', () => {
       'publish_httpdaccess.log': 'access',
       'dispatcher_aemdispatcher.log': 'dispatcher',
       'dispatcher_httpderror.log': 'httpderror',
+      'apache_error_legacy_2_2.log': 'httpderror',
       'cdn_2026-03-29.log': 'cdn'
     };
 
