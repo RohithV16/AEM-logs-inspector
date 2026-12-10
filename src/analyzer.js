@@ -458,15 +458,20 @@ function getHourlyHeatmap(entries) {
   const days = new Set();
   
   for (const entry of entries) {
-    if (entry.timestamp) {
-      const date = entry.timestamp.substring(0, 10);
-      const hour = parseInt(entry.timestamp.substring(11, 13));
-      days.add(date);
-      
-      if (!heatmap[hour]) heatmap[hour] = {};
-      if (!heatmap[hour][date]) heatmap[hour][date] = 0;
-      heatmap[hour][date]++;
-    }
+    if (!entry.timestamp) continue;
+    /* Same canonical axis as collectErrorFilterStats/timeline: the raw slice
+       gave days "05.04.2026" (AEM) and "29/Mar/202" (CLF), and hour NaN for
+       anything that is not ISO, so the heatmap could not be joined with any
+       other view of the same data. */
+    const hour = getHourBucket(entry.timestamp);
+    if (!hour) continue;
+    const date = hour.slice(0, 10);
+    const hourNumber = Number(hour.slice(-2));
+    days.add(date);
+
+    if (!heatmap[hourNumber]) heatmap[hourNumber] = {};
+    if (!heatmap[hourNumber][date]) heatmap[hourNumber][date] = 0;
+    heatmap[hourNumber][date]++;
   }
   
   return { heatmap, days: Array.from(days).sort() };
