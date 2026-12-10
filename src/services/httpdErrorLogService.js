@@ -5,6 +5,7 @@ const { createHttpdErrorLogStream, parseHttpdErrorTimestamp } = require('../pars
 const { normalizeMessage } = require('../grouper');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
+const { hasExplicitTimezone } = require('../utils/dates');
 const { isSafeRegex } = require('../utils/regex');
 
 /* === Core Analysis === */
@@ -320,15 +321,16 @@ function parseToUtcDate(val) {
     return new Date(`${ddMmMatch[3]}-${ddMmMatch[2]}-${ddMmMatch[1]}T${time}Z`);
   }
 
-  // YYYY-MM-DD [HH:mm:ss]
-  const yyyyMmDdMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}:\d{2}:\d{2}))?/);
+  // YYYY-MM-DD [HH:mm:ss] — only when the string carries no zone of its own;
+  // this shape drops the offset, so `…-05:00` would otherwise be read as UTC.
+  const yyyyMmDdMatch = !hasExplicitTimezone(str) && str.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}:\d{2}:\d{2}))?/);
   if (yyyyMmDdMatch) {
     const time = yyyyMmDdMatch[4] || '00:00:00';
     return new Date(`${yyyyMmDdMatch[1]}-${yyyyMmDdMatch[2]}-${yyyyMmDdMatch[3]}T${time}Z`);
   }
 
   // ISO or JS format
-  const normalized = str.includes('T') && !str.includes('Z') && !str.includes('+')
+  const normalized = str.includes('T') && !hasExplicitTimezone(str)
     ? str + 'Z'
     : str;
   const d = new Date(normalized);

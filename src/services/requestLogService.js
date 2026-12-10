@@ -4,6 +4,7 @@ const { Worker } = require('worker_threads');
 const { createRequestLogStream } = require('../parser');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
+const { hasExplicitTimezone } = require('../utils/dates');
 
 /* === Core Analysis === */
 
@@ -191,8 +192,8 @@ function buildRequestFilter(filters = {}) {
   /* Pre-normalize date filters to ensure consistent UTC-based comparison */
   const parseFilterDate = (dateStr) => {
     if (!dateStr) return null;
-    const normalized = dateStr.includes('T') && !dateStr.includes('Z') && !dateStr.includes('+') 
-      ? dateStr + 'Z' 
+    const normalized = dateStr.includes('T') && !hasExplicitTimezone(dateStr)
+      ? dateStr + 'Z'
       : dateStr;
     const d = new Date(normalized);
     return isNaN(d.getTime()) ? null : d;

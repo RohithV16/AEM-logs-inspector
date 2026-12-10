@@ -6,23 +6,11 @@ const { categorizeError } = require('../categorizer');
 const { groupEntries, groupEntriesStream, getSummaryFromEntries, getSummaryStream, normalizeMessage } = require('../grouper');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
+const { hasExplicitTimezone } = require('../utils/dates');
 
 /* === Exception Token Regex === */
 
 const EXCEPTION_TOKEN_REGEX = /\b(?:[a-zA-Z_$][\w$]*\.)*[A-Z][\w$]*(?:Exception|Error)\b/g;
-
-/**
- * True when an ISO-ish timestamp already carries its own zone: a trailing `Z`
- * or a numeric offset (`+05:30`, `-0500`). Presence of `+` alone is not enough —
- * an AEM author in a western zone writes `2026-03-29T00:00:01.123-05:00`, and
- * appending `Z` to that string yields an invalid instant, so both date bounds
- * silently stop matching and every row passes the filter.
- * @param {string} text
- * @returns {boolean}
- */
-function hasExplicitTimezone(text) {
-  return /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(String(text).trim());
-}
 
 function extractExceptionNames(text) {
   if (!text) return [];

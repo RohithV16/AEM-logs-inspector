@@ -4,6 +4,7 @@ const { categorizeError } = require('./categorizer');
 const fs = require('fs');
 
 const { normalizeMessage, groupEntries, groupEntriesStream, getSummaryFromEntries, getSummaryStream } = require('./grouper');
+const { hasExplicitTimezone } = require('./utils/dates');
 const { exportToCSV, exportToJSON, generatePDFSummary } = require('./exporter');
 const errorLogService = require('./services/errorLogService');
 const { extractExceptionNames } = errorLogService;
@@ -511,7 +512,7 @@ function parseTrendTimestamp(value) {
     return new Date(`${aem[3]}-${aem[2]}-${aem[1]}T${aem[4]}:${aem[5]}:${aem[6]}.${ms}Z`);
   }
 
-  const normalized = text.includes('T') && !text.includes('Z') && !text.includes('+')
+  const normalized = text.includes('T') && !hasExplicitTimezone(text)
     ? `${text}Z`
     : text;
   const parsed = new Date(normalized);
