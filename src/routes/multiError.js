@@ -7,7 +7,8 @@ const {
   analyzeMergedErrorFilters,
   countAndExtractMultiErrorEntries,
   buildBatchFiltersFromBody,
-  assertParsableDateBounds
+  assertParsableDateBounds,
+  normalizePagination
 } = require('../services/multiErrorAnalysisService');
 const { sanitizeErrorMessage } = require('../utils/files');
 
@@ -177,27 +178,31 @@ function createMultiErrorRouter() {
   });
 
   router.post('/raw-events/multi-error', async (req, res) => {
-    const { input, page = 1, perPage = 50 } = req.body;
+    const { input } = req.body;
 
     try {
       if (!input) {
         throw new Error('Multi-error input required.');
       }
 
+      /* Same clamp /api/raw-events applies: page -2 or perPage "abc" used to
+         reach the extractor, which returned no events with success:true and
+         Math.ceil(total / NaN) -> null totalPages. */
+      const { page, perPage } = normalizePagination(req.body);
       const filters = buildBatchFiltersFromBody(req.body);
       const { entries: events, total, levelCounts: _filteredLevelCounts, ...stats } = await countAndExtractMultiErrorEntries(
         input,
         filters,
-        Number(page),
-        Number(perPage)
+        page,
+        perPage
       );
       const baseCounts = await analyzeMergedErrorFilters(input, withoutLevelFilter(filters));
 
       return res.json({
         success: true,
         total,
-        page: Number(page),
-        perPage: Number(perPage),
+        page,
+        perPage,
         totalPages: Math.ceil(total / perPage),
         events,
         logType: 'multi-error',

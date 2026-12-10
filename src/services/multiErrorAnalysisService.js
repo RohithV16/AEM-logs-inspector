@@ -245,6 +245,20 @@ function finalizeTypeStats(stats, batchLogType, baseSummary = {}) {
   return response;
 }
 
+/* Paginated routes must not trust the client's page/perPage: a negative page
+   or a non-numeric perPage used to reach the extractor, which then returned no
+   events with success:true and Math.ceil(total / NaN) -> null totalPages.
+   /api/raw-events already clamps both; the batch page and multi-error routes
+   read the same vocabulary and must report the page they actually served. */
+function normalizePagination(body = {}) {
+  const page = Math.max(1, parseInt(body.page, 10) || 1);
+  const requestedPerPage = body.perPage === undefined || body.perPage === null
+    ? body.limit
+    : body.perPage;
+  const perPage = Math.max(1, parseInt(requestedPerPage, 10) || 50);
+  return { page, perPage };
+}
+
 function overlayFilters(target, overlay = {}) {
   Object.entries(overlay).forEach(([key, value]) => {
     if (value !== undefined) {
@@ -449,11 +463,10 @@ async function analyzeLogBatchFilters(input, filters = {}) {
 async function getLogBatchPage(input, body = {}) {
   const sources = await resolveBatchSources(input);
   const filters = buildBatchFiltersFromBody(body);
-  const page = Number(body.page || 1);
-  const pageSize = Number(body.perPage || body.limit || 50);
+  const { page, perPage } = normalizePagination(body);
   const batchLogType = inferBatchLogType(sources);
 
-  const pageResult = await countAndExtractBatchEntries(sources, filters, page, pageSize);
+  const pageResult = await countAndExtractBatchEntries(sources, filters, page, perPage);
   
   /* Optimization: Re-collect non-error specific stats and correlation only if it's a mixed/request/cdn batch,
      otherwise countAndExtractBatchEntries already provided error stats. */
@@ -478,14 +491,14 @@ async function getLogBatchPage(input, body = {}) {
     mode: 'batch',
     batchLogType,
     sourceTypes: summarizeSourceTypes(sources),
+    ...pageResult,
     total: pageResult.total,
     page,
-    perPage: pageSize,
-    totalPages: Math.ceil(pageResult.total / pageSize),
+    perPage,
+    totalPages: Math.ceil(pageResult.total / perPage),
     events: pageResult.entries,
     levelCounts: pageResult.levelCounts,
-    correlation,
-    ...pageResult
+    correlation
   };
 
   if (stats) {
@@ -513,6 +526,7 @@ module.exports = {
   getLogBatchPage,
   buildBatchFiltersFromBody,
   assertParsableDateBounds,
+  normalizePagination,
   buildMultiErrorEventMatcher: buildBatchEventMatcher,
   analyzeMultiError,
   analyzeMergedErrorFilters,
