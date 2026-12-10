@@ -238,6 +238,17 @@ describe('analyzer - getTimelineData', () => {
     const result = getTimelineData([]);
     expect(result).toEqual({});
   });
+
+  test('keys the canonical hourly axis for both AEM dialects', () => {
+    // 13-character slices produced "05.04.2026 00" and "2026-03-29T00"; the
+    // rest of the pipeline (request/access/CDN, batch, bundle) keys
+    // "YYYY-MM-DD HH", so /api/filter drew parallel hours for one instant.
+    const dotted = getTimelineData([{ timestamp: '05.04.2026 00:00:00.000', level: 'ERROR' }]);
+    expect(Object.keys(dotted)).toEqual(['2026-04-05 00']);
+
+    const iso = getTimelineData([{ timestamp: '2026-03-29T00:00:01.123+05:30', level: 'WARN' }]);
+    expect(Object.keys(iso)).toEqual(['2026-03-29 00']);
+  });
 });
 
 describe('analyzer - getLoggerDistribution', () => {

@@ -7,6 +7,7 @@ const { groupEntries, groupEntriesStream, getSummaryFromEntries, getSummaryStrea
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
 const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
+const { getHourBucket } = require('./correlationService');
 
 /* === Exception Token Regex === */
 
@@ -239,13 +240,20 @@ async function analyzeAllInOnePassFromStream(stream, filePath, onProgress) {
     });
 
     /* Build hourly timeline for identifying error bursts or patterns over time.
-       Using hour granularity balances detail with memory efficiency for large logs. */
+       Using hour granularity balances detail with memory efficiency for large logs.
+       The key comes from getHourBucket(), not a 13-character slice of the line:
+       slicing produced "05.04.2026 00" for the AEM dialect and "2026-03-29T00"
+       for ISO, so an error log merged with a request/access/dispatcher log (the
+       bundle timeline, the dashboard chart) reported parallel hourly axes for
+       the same instant. Every other type already keys "YYYY-MM-DD HH". */
     if (entry.timestamp) {
-      const hour = entry.timestamp.substring(0, 13);
-      if (!timeline[hour]) timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
-      timeline[hour].total++;
-      if (entry.level === 'ERROR') timeline[hour].ERROR++;
-      if (entry.level === 'WARN') timeline[hour].WARN++;
+      const hour = getHourBucket(entry.timestamp);
+      if (hour) {
+        if (!timeline[hour]) timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
+        timeline[hour].total++;
+        if (entry.level === 'ERROR') timeline[hour].ERROR++;
+        if (entry.level === 'WARN') timeline[hour].WARN++;
+      }
     }
 
     if (onProgress && totalLines % 100000 === 0) {

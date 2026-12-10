@@ -99,4 +99,39 @@ describe('hourly buckets across timestamp dialects', () => {
     expect(httpd.length).toBeGreaterThan(0);
     httpd.forEach(event => expect(event.hour).toBe('2020-07-17 02'));
   });
+
+  /* The error log was the last single-file view still slicing the raw line to
+     13 characters, so its timeline keys were "05.04.2026 00" (AEM dialect) and
+     "2026-03-29T00" (ISO) while every other type keyed "YYYY-MM-DD HH". A bundle
+     or dashboard merge of an error log with a request log therefore drew two
+     columns for one instant. */
+  test('the error-log timeline keys the same axis as the batch stream', async () => {
+    const { analyzeResolvedLogFile } = require('../../src/services/logAnalysisService');
+    const cases = [
+      ['author_aemerror.log', '2026-04-05 00'],
+      ['aemerror_iso_offset.log', '2026-03-29 00']
+    ];
+
+    for (const [name, expected] of cases) {
+      const file = path.join(FIXTURES, name);
+      const single = await analyzeResolvedLogFile(file);
+      expect(single.logType).toBe('error');
+
+      const keys = Object.keys(single.payload.timeline);
+      expect(keys).toEqual([expected]);
+
+      // Same instant, same key as the normalized correlation event.
+      const events = await collectBatchEvents([file]);
+      expect(keys).toEqual([...new Set(events.map(event => event.hour))]);
+    }
+  });
+
+  test('a Cloud Manager bundle merges to one hourly axis', async () => {
+    const { analyzeResolvedLogFile } = require('../../src/services/logAnalysisService');
+    const bundle = await analyzeResolvedLogFile(path.join(FIXTURES, 'cloudmanager-bundle.zip'));
+
+    const keys = Object.keys(bundle.payload.timeline);
+    expect(keys.length).toBeGreaterThan(0);
+    keys.forEach(key => expect(key).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}$/));
+  });
 });

@@ -13,6 +13,7 @@ const cdnLogService = require('./services/cdnLogService');
 const dispatcherLogService = require('./services/dispatcherLogService');
 const httpdErrorLogService = require('./services/httpdErrorLogService');
 const { isSafeRegex } = require('./utils/regex');
+const { getHourBucket } = require('./services/correlationService');
 
 /**
  * Analyzes AEM error log file - shorthand for parse + group workflow
@@ -195,23 +196,24 @@ function collectErrorFilterStats(stats, entry) {
   }
 
   if (entry.timestamp) {
-    // Safely extract the hour bucket key based on timestamp format
-    let hour = entry.timestamp.substring(0, 13);
-    if (entry.timestamp.includes('/') && entry.timestamp.includes(':')) {
-      // Request log (CLF): DD/Mon/YYYY:HH:mm:ss -> DD/Mon/YYYY:HH
-      hour = entry.timestamp.substring(0, 14);
-    }
-    if (!stats.timeline[hour]) stats.timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
-    stats.timeline[hour].total++;
-    if (entry.level === 'ERROR') stats.timeline[hour].ERROR++;
-    if (entry.level === 'WARN') stats.timeline[hour].WARN++;
+    /* Canonical hourly axis, shared with the request/access/CDN paths and the
+       batch pipeline. Slicing the raw line keyed the AEM dialect "05.04.2026 00"
+       and ISO "2026-03-29T00", so an error log's trend and heatmap could not be
+       lined up with the same instant in any other log type. */
+    const hour = getHourBucket(entry.timestamp);
+    if (hour) {
+      if (!stats.timeline[hour]) stats.timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
+      stats.timeline[hour].total++;
+      if (entry.level === 'ERROR') stats.timeline[hour].ERROR++;
+      if (entry.level === 'WARN') stats.timeline[hour].WARN++;
 
-    const date = entry.timestamp.substring(0, 10);
-    const hourNumber = parseInt(entry.timestamp.substring(11, 13), 10);
-    stats.hourlyHeatmap.days.add(date);
-    if (!stats.hourlyHeatmap.heatmap[hourNumber]) stats.hourlyHeatmap.heatmap[hourNumber] = {};
-    if (!stats.hourlyHeatmap.heatmap[hourNumber][date]) stats.hourlyHeatmap.heatmap[hourNumber][date] = 0;
-    stats.hourlyHeatmap.heatmap[hourNumber][date]++;
+      const date = hour.slice(0, 10);
+      const hourNumber = Number(hour.slice(-2));
+      stats.hourlyHeatmap.days.add(date);
+      if (!stats.hourlyHeatmap.heatmap[hourNumber]) stats.hourlyHeatmap.heatmap[hourNumber] = {};
+      if (!stats.hourlyHeatmap.heatmap[hourNumber][date]) stats.hourlyHeatmap.heatmap[hourNumber][date] = 0;
+      stats.hourlyHeatmap.heatmap[hourNumber][date]++;
+    }
   }
 }
 
@@ -263,7 +265,8 @@ function getTimelineData(entries) {
   
   for (const entry of entries) {
     if (entry.timestamp) {
-      const hour = entry.timestamp.substring(0, 13);
+      const hour = getHourBucket(entry.timestamp);
+      if (!hour) continue;
       if (!timeline[hour]) timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
       timeline[hour].total++;
       if (entry.level === 'ERROR') timeline[hour].ERROR++;
@@ -335,7 +338,8 @@ async function getTimelineDataStream(stream) {
   
   for await (const entry of stream) {
     if (entry.timestamp) {
-      const hour = entry.timestamp.substring(0, 13);
+      const hour = getHourBucket(entry.timestamp);
+      if (!hour) continue;
       if (!timeline[hour]) timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
       timeline[hour].total++;
       if (entry.level === 'ERROR') timeline[hour].ERROR++;
