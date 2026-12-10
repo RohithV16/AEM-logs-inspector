@@ -11,6 +11,19 @@ const { STREAM_THRESHOLD } = require('../utils/constants');
 
 const EXCEPTION_TOKEN_REGEX = /\b(?:[a-zA-Z_$][\w$]*\.)*[A-Z][\w$]*(?:Exception|Error)\b/g;
 
+/**
+ * True when an ISO-ish timestamp already carries its own zone: a trailing `Z`
+ * or a numeric offset (`+05:30`, `-0500`). Presence of `+` alone is not enough —
+ * an AEM author in a western zone writes `2026-03-29T00:00:01.123-05:00`, and
+ * appending `Z` to that string yields an invalid instant, so both date bounds
+ * silently stop matching and every row passes the filter.
+ * @param {string} text
+ * @returns {boolean}
+ */
+function hasExplicitTimezone(text) {
+  return /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(String(text).trim());
+}
+
 function extractExceptionNames(text) {
   if (!text) return [];
   const matches = String(text).match(EXCEPTION_TOKEN_REGEX);
@@ -331,7 +344,7 @@ function buildEntryFilter(filters = {}) {
   const parseFilterDate = (dateStr) => {
     if (!dateStr) return null;
     // If no timezone/Z, append Z to match how we parse log timestamps
-    const normalized = dateStr.includes('T') && !dateStr.includes('Z') && !dateStr.includes('+') 
+    const normalized = dateStr.includes('T') && !hasExplicitTimezone(dateStr)
       ? dateStr + 'Z' 
       : dateStr;
     const d = new Date(normalized);
@@ -364,7 +377,7 @@ function buildEntryFilter(filters = {}) {
     const d = new Date(tsStr);
     if (!isNaN(d.getTime())) {
       // If no timezone, force UTC
-      if (tsStr.includes('T') && !tsStr.includes('Z') && !tsStr.includes('+')) {
+      if (tsStr.includes('T') && !hasExplicitTimezone(tsStr)) {
         return new Date(tsStr + 'Z');
       }
       return d;

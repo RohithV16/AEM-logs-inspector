@@ -8,6 +8,7 @@ const { clearCache } = require('../../src/utils/analysisCache');
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures');
 const ERROR_LOG = path.join(FIXTURES, 'author_aemerror.log');
+const NEGATIVE_OFFSET_LOG = path.join(FIXTURES, 'aemerror_iso_negative_offset.log');
 
 describe('trend and filter date handling', () => {
   let app;
@@ -105,5 +106,44 @@ describe('trend and filter date handling', () => {
 
     expect(res.body.success).toBe(false);
     expect(res.body.error).toMatch(/Invalid start date/i);
+  });
+
+  /* An AEM author in a western zone writes ISO timestamps with a negative
+     offset (2026-03-29T00:00:01.123-05:00). Appending 'Z' to that string makes
+     an invalid instant, so both bounds were dropped and every row passed. */
+  test('date bounds are applied to ISO timestamps with a negative offset', async () => {
+    const base = await post('/api/filter', { filePath: NEGATIVE_OFFSET_LOG, filters: {} });
+    expect(base.body.summary.totalErrors).toBe(2);
+    expect(base.body.summary.totalWarnings).toBe(1);
+
+    const future = await post('/api/filter', {
+      filePath: NEGATIVE_OFFSET_LOG,
+      filters: { startDate: '2030-01-01T00:00:00.000Z' }
+    });
+    expect(future.body.success).toBe(true);
+    expect(future.body.summary.totalErrors).toBe(0);
+    expect(future.body.summary.totalWarnings).toBe(0);
+    expect(future.body.results).toEqual([]);
+
+    const past = await post('/api/filter', {
+      filePath: NEGATIVE_OFFSET_LOG,
+      filters: { endDate: '2020-01-01T00:00:00.000Z' }
+    });
+    expect(past.body.success).toBe(true);
+    expect(past.body.summary.totalErrors).toBe(0);
+    expect(past.body.results).toEqual([]);
+  });
+
+  test('a bound written in the log\'s own negative offset keeps the right rows', async () => {
+    /* 00:00:01-05:00 == 05:00:01Z. Only the 04:00:03.789Z (-04:00) line is
+       earlier, so a naive local/UTC reading of the bound keeps all three. */
+    const res = await post('/api/filter', {
+      filePath: NEGATIVE_OFFSET_LOG,
+      filters: { endDate: '2026-03-29T00:00:01-05:00' }
+    });
+
+    expect(res.body.success).toBe(true);
+    expect(res.body.summary.totalErrors).toBe(1);
+    expect(res.body.summary.totalWarnings).toBe(0);
   });
 });

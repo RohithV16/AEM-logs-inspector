@@ -54,8 +54,8 @@ Formats are not one shape each; the parser accepts the dialects documented below
   and `29/Apr/2020:19:14:21 +0000 [137] > POST /path HTTP/1.1 [cm-p…]` (Cloud
   Service): both arrows, pod optional.
 - **Error** — Cloud Manager (`[cm-p…] *LEVEL* [thread]`), simple, HTTP-context and
-  ISO variants; ISO timestamps take any offset (`Z`, `+05:30`) with the fraction
-  optional. Unindented exception lines are continuations, not records.
+  ISO variants; ISO timestamps take any offset (`Z`, `+05:30`, `-05:00`) with the
+  fraction optional. Unindented exception lines are continuations, not records.
 - **CDN** — JSON lines with `timestamp` + `status`; missing timing fields degrade
   to 0, never `NaN`.
 
