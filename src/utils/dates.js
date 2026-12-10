@@ -30,9 +30,12 @@ function hasExplicitTimezone(text) {
 function parseTimestampAsUtc(value) {
   if (!value) return null;
   const text = String(value).trim();
-  const normalized = text.includes('T') && !hasExplicitTimezone(text)
-    ? `${text}Z`
-    : text;
+  // Only an ISO date-time may be forced to UTC. Testing for a bare 'T' was wrong:
+  // an RFC-1123 stamp ends in "GMT", so it looked zone-less ISO, got a 'Z'
+  // appended ("...14:30:15 GMTZ") and came back Invalid Date — every caller then
+  // treated the bound as absent and let the row through.
+  const isoDateTime = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(text) && !hasExplicitTimezone(text);
+  const normalized = isoDateTime ? `${text}Z` : text;
   const parsed = new Date(normalized);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }

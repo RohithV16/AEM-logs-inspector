@@ -1,5 +1,7 @@
 const path = require('path');
 
+const { parseTimestampAsUtc } = require('../utils/dates');
+
 const INCIDENT_WINDOW_MINUTES = 30;
 
 function getTimestampValue(timestamp) {
@@ -30,7 +32,15 @@ function getTimestampValue(timestamp) {
     parsed = new Date(`${yyyy}-${months[mon]}-${dd.padStart(2, '0')}T${hh}:${min}:${sec}${ms}Z`);
   }
 
-  const value = (parsed || new Date(timestamp)).getTime();
+  // Only the CLF and Apache shapes above name a zone. Everything else is the
+  // ISO form the request/access/error parsers normalise to, and Cloud Manager
+  // trims the zone from it — `new Date("2026-03-29T00:10:00")` reads those as
+  // host-local, so on a non-UTC host a request event sorted hours away from a
+  // dispatcher event written at the same wall clock: the merged timeline came
+  // out reordered and one real incident split into several. Read zone-less ISO
+  // as UTC, the same way the rest of the pipeline does.
+  const resolved = parsed || parseTimestampAsUtc(timestamp);
+  const value = resolved ? resolved.getTime() : NaN;
   return Number.isNaN(value) ? 0 : value;
 }
 

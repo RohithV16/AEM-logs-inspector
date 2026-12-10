@@ -1,0 +1,2 @@
+127.0.0.1 - - [29/Mar/2026:00:10:00 +0000] "GET /content/site.html HTTP/1.1" 200 512 "-" "curl/8.4.0"
+10.0.0.7 - - [29/Mar/2026:00:16:00 +0000] "GET /content/site.other.html HTTP/1.1" 200 480 "-" "curl/8.4.0"

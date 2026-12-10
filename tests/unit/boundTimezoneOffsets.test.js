@@ -29,6 +29,13 @@ describe('date bounds with an explicit negative offset', () => {
     expect(parseTimestampAsUtc(BOUND).toISOString()).toBe('2026-03-29T05:00:01.000Z');
   });
 
+  test('a non-ISO stamp whose text contains a T is not forced to UTC', () => {
+    // RFC-1123 ends in "GMT"; a bare 'T' check appended 'Z' and produced
+    // Invalid Date, which callers read as "no bound" and let every row through.
+    expect(parseTimestampAsUtc('Sun, 29 Mar 2026 14:30:15 GMT').toISOString())
+      .toBe('2026-03-29T14:30:15.000Z');
+  });
+
   test('request filter drops rows before a negative-offset from bound', () => {
     const entry = { timestamp: '29/Mar/2026:04:00:00 +0000', method: 'GET', status: 200 };
     expect(buildRequestFilter({ method: 'GET' })(entry)).toBe(true);
