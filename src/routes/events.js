@@ -52,6 +52,7 @@ function createEventsRouter() {
        `minTime=999999` or `status=999` here returned every row with
        success:true while /api/raw-events/batch returned none. */
     const { filePath, page = 1, perPage = 50, level, severity, search, from, to,
+            startDate, endDate,
             logger, thread, package: pkg, exception, category,
             httpMethod, requestPath,
             method, status, httpStatus,
@@ -63,8 +64,21 @@ function createEventsRouter() {
     try {
       let targetPath;
 
+      /* startDate/endDate are the bound names the dashboard, README and the
+         batch routes use; from/to are the ones the services read. Only the
+         latter were read here, so a startDate/endDate bound was silently
+         dropped and every row came back with success:true (and an unparseable
+         one was not reported, unlike /api/filter and the batch pages, which
+         share the documented vocabulary). Normalise once, before the log type
+         picks a branch: an explicitly supplied from/to wins. */
+      assertParsableDateBound(startDate, 'start date');
+      assertParsableDateBound(endDate, 'end date');
       assertParsableDateBound(from, 'from date');
       assertParsableDateBound(to, 'to date');
+
+      const isBlank = (value) => value === undefined || value === null || String(value).trim() === '';
+      const fromBound = isBlank(from) ? startDate : from;
+      const toBound = isBlank(to) ? endDate : to;
 
       if (filePath) {
         targetPath = validateFilePath(filePath);
@@ -96,8 +110,8 @@ function createEventsRouter() {
           cache: cacheStatus || cache,
           cacheStatus: cacheStatus || cache,
           search,
-          from,
-          to
+          from: fromBound,
+          to: toBound
         };
         const { total, entries: events } = stream
           ? await countAndExtractDispatcherEntriesFromStream(stream, dispatcherFilters, safePage, safePerPage)
@@ -124,8 +138,8 @@ function createEventsRouter() {
           clientIp: clientIp || ip,
           ip: clientIp || ip,
           search,
-          from,
-          to
+          from: fromBound,
+          to: toBound
         };
         const { total, entries: events } = stream
           ? await countAndExtractHttpdErrorEntriesFromStream(stream, httpdFilters, safePage, safePerPage)
@@ -145,7 +159,7 @@ function createEventsRouter() {
       /* Request / Access log: filter by method, status, response time, pod, client IP */
       if (logType === 'request' || logType === 'access') {
         const requestFilters = {
-          search, from, to, method,
+          search, from: fromBound, to: toBound, method,
           status: httpStatus || status,
           /* buildRequestFilter speaks minTime/maxTime; the dashboard and the
              batch vocabulary use minResponseTime/maxResponseTime. Accept both. */
@@ -172,7 +186,7 @@ function createEventsRouter() {
       /* CDN log: filter by cache status, country, PoP, host, TTFB */
       if (logType === 'cdn') {
         const cdnFilters = {
-          search, from, to, method,
+          search, from: fromBound, to: toBound, method,
           status: httpStatus || status,
           /* Same aliases the batch matcher publishes: `country`/`clientCountry`
              and `cache`/`cacheStatus`. buildCDNFilter reads cache/country, so the
@@ -197,7 +211,7 @@ function createEventsRouter() {
       }
 
       /* AEM Error log: Build filter with support for level, logger, thread, pod, package, exception, category */
-      const activeFilters = { level, search, from, to, logger, thread, pod, package: pkg, exception, category, httpMethod, requestPath };
+      const activeFilters = { level, search, from: fromBound, to: toBound, logger, thread, pod, package: pkg, exception, category, httpMethod, requestPath };
       const { entries: events, total, levelCounts } = await extractPageWithBaseCounts(
         targetPath,
         activeFilters,
