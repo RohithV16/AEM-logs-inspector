@@ -52,6 +52,19 @@ describe('content-scored detection', () => {
     expect(signature.sampleLines.length).toBeGreaterThan(0);
   });
 
+  test('an unindented exception line after a record does not lower the score', async () => {
+    const file = path.join(tempDir, 'exception-after-record.log');
+    fs.writeFileSync(file, [
+      '16.03.2026 14:30:15.123 [qtp-1] *ERROR* [com.example.A] Failed request',
+      'java.io.IOException: disk not ready'
+    ].join('\n'));
+
+    const signature = await detectLogSignature(file);
+    expect(signature.logType).toBe('error');
+    expect(signature.supported).toBe(true);
+    expect(signature.matchRatio).toBe(1);
+  });
+
   test('a file that only accidentally looks like a log stays unsupported', async () => {
     const weak = path.join(tempDir, 'malformed-notes.log');
     fs.writeFileSync(weak, [

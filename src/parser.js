@@ -362,15 +362,22 @@ function readLogSampleLines(filePath, maxLines = DETECTION_SAMPLE_LINES) {
 }
 
 /**
- * A line that only continues the previous record (stack frame, "Caused by:",
- * wrapped message) must not count against a parser when scoring content: an
- * AEM error log is mostly stack traces, and counting them made every error log
- * look like "50% unparsable".
+ * A line that only continues the previous record (stack frame, exception header,
+ * "Caused by:", wrapped message) must not count against a parser when scoring
+ * content. AEM writes the exception on the line *after* the record, unindented
+ * ("java.io.IOException: …"), and counting those made genuine error logs score
+ * 50% and fall under the acceptance floor. A line only counts as a continuation
+ * once a record has actually been seen, so prose that happens to contain a class
+ * name is still counted as unmatched.
  */
-function isContinuationLine(rawLine) {
+function isContinuationLine(rawLine, options = {}) {
   const line = String(rawLine || '');
   if (!line.trim()) return false;
-  return /^\s/.test(line) || /^(at\s|Caused by:|Suppressed:|\.{3} \d+ more)/.test(line.trim());
+  if (/^\s/.test(line)) return true;
+  const trimmed = line.trim();
+  if (/^(at\s|Caused by:|Suppressed:|\.{3} \d+ more)/.test(trimmed)) return true;
+  if (options.afterRecord && /^(?:[a-z_$][\w$]*\.)+[A-Z][\w$]*(?::|$)/.test(trimmed)) return true;
+  return false;
 }
 
 /**
@@ -383,18 +390,18 @@ function scoreLogFamilies(lines) {
   let considered = 0;
   let aemAccess = 0;
   let apacheAccess = 0;
+  let seenRecord = false;
 
   for (const rawLine of lines) {
     const line = String(rawLine || '').trim();
-    if (!line || isContinuationLine(rawLine)) continue;
-    considered++;
+    if (!line) continue;
 
-    if (DISPATCHER_LINE_PATTERN.test(line)) { counts.dispatcher++; continue; }
-    if (HTTPD_ERROR_PATTERN.test(line)) { counts.httpderror++; continue; }
-    if (AEM_ACCESS_PATTERN.test(line)) { counts.access++; aemAccess++; continue; }
-    if (APACHE_ACCESS_PATTERN.test(line)) { counts.access++; apacheAccess++; continue; }
-    if (REQUEST_PATTERN.test(line) || RESPONSE_PATTERN.test(line)) { counts.request++; continue; }
-    if (line.startsWith('{') && parseCDNLine(line)) { counts.cdn++; continue; }
+    if (DISPATCHER_LINE_PATTERN.test(line)) { counts.dispatcher++; seenRecord = true; considered++; continue; }
+    if (HTTPD_ERROR_PATTERN.test(line)) { counts.httpderror++; seenRecord = true; considered++; continue; }
+    if (AEM_ACCESS_PATTERN.test(line)) { counts.access++; aemAccess++; seenRecord = true; considered++; continue; }
+    if (APACHE_ACCESS_PATTERN.test(line)) { counts.access++; apacheAccess++; seenRecord = true; considered++; continue; }
+    if (REQUEST_PATTERN.test(line) || RESPONSE_PATTERN.test(line)) { counts.request++; seenRecord = true; considered++; continue; }
+    if (line.startsWith('{') && parseCDNLine(line)) { counts.cdn++; seenRecord = true; considered++; continue; }
     if (
       LOG_PATTERN_CLOUD.test(line) ||
       LOG_PATTERN_SIMPLE.test(line) ||
@@ -404,7 +411,13 @@ function scoreLogFamilies(lines) {
       /^\d{4}-\d{2}-\d{2}T/.test(line)
     ) {
       counts.error++;
+      seenRecord = true;
+      considered++;
+      continue;
     }
+
+    if (isContinuationLine(rawLine, { afterRecord: seenRecord })) continue;
+    considered++;
   }
 
   return { counts, considered, aemAccess, apacheAccess };
