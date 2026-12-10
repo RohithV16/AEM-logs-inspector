@@ -97,6 +97,6 @@ describe('hourly buckets across timestamp dialects', () => {
 
     const httpd = await collectBatchEvents([HTTPD_ERROR]);
     expect(httpd.length).toBeGreaterThan(0);
-    httpd.forEach(event => expect(event.hour).toBe('2026-03-30 09'));
+    httpd.forEach(event => expect(event.hour).toBe('2020-07-17 02'));
   });
 });

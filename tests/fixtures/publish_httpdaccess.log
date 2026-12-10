@@ -1,2 +1,2 @@
-10.0.0.5 - - [29/Mar/2026:00:00:00 +0000] "GET /content/site.html HTTP/1.1" 200 1234 "-" "curl/8.0" 15
+cm-p1234-e5678-aem-publish-b86c6b466-qpfvp - - 17/Jul/2020:09:14:41 +0000 "GET /etc.clientlibs/wknd/clientlibs/clientlib-site/resources/images/favicons/favicon-32.png HTTP/1.1" 200 715 "-" "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:78.0) Gecko/20100101 Firefox/78.0"
 10.0.0.6, 172.16.0.9 - - [29/Mar/2026:00:00:01 +0000] "GET /content/a.html HTTP/1.1" 404 512 "-" "Mozilla/5.0" 8us

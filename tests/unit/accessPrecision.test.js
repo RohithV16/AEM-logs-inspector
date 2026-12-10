@@ -42,13 +42,14 @@ describe('access log precision', () => {
   test('AEM access log analysis exposes client IPs and byte totals', async () => {
     const result = await analyzeRequestLog(path.join(FIXTURES, 'author_aemaccess.log'));
     expect(result.summary.totalRequests).toBe(2);
-    expect(result.summary.totalBytes).toBe(4449);
-    expect(result.filterOptions.clientIps).toEqual(['10.0.0.7', '10.0.0.8']);
+    expect(result.summary.totalBytes).toBe(1269);
+    expect(result.filterOptions.clientIps).toEqual(['10.0.0.7']);
   });
 
-  test('httpd access log with XFF is analysed, not skipped', async () => {
+  test('httpd access log with pod prefix and XFF is analysed, not skipped', async () => {
     const result = await analyzeRequestLog(path.join(FIXTURES, 'publish_httpdaccess.log'));
     expect(result.summary.totalRequests).toBe(2);
-    expect(result.filterOptions.clientIps).toEqual(['10.0.0.5', '10.0.0.6']);
+    // The Cloud Manager line carries the pod and no client; the on-prem line carries the chain.
+    expect(result.filterOptions.clientIps).toEqual(['10.0.0.6']);
   });
 });

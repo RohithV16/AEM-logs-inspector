@@ -31,26 +31,35 @@ const LOG_PATTERN_ISO = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\s+\*(\w+
 
 /* === Request, Access, Dispatcher, and HTTPD Patterns === */
 /**
- * Outbound request line: timestamp [thread-id] -> METHOD URL HTTP/version [pod]
- * The trailing `[pod]` is a Cloud Manager node id; classic AEM 6.5 request.log
- * lines end at the HTTP version, so the bracket is optional (issue #20).
+ * Outbound request line: timestamp [id] -> METHOD URL HTTP/version [pod]
+ * AEM 6.5 writes `->`; AEM as a Cloud Service documents `>` for the same record,
+ * so both arrows are accepted. The trailing `[pod]` is a Cloud Manager node id
+ * and is optional (classic request.log ends at the HTTP version).
  */
-const REQUEST_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(\d+)\] -> (HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS) (\S+) (HTTP\/[\d.]+)(?: \[([^\]]+)\])?$/;
+const REQUEST_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(\d+)\] (?:->|>) (HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS) (\S+) (HTTP\/[\d.]+)(?: \[([^\]]+)\])?$/;
 /**
- * Inbound response line: timestamp [thread-id] <- STATUS content-type response-time-ms [pod]
- * Used to capture response status and timing from AEM instances. Pod optional, as above.
+ * Inbound response line: timestamp [id] <- STATUS content-type response-time-ms [pod]
+ * `<` is the Cloud Service spelling; `<-` is AEM 6.5.
  */
-const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(\d+)\] <- (\d{3}) (.+?) (\d+)ms(?: \[([^\]]+)\])?$/;
+const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(\d+)\] (?:<-|<) (\d{3}) (.+?) (\d+)ms(?: \[([^\]]+)\])?$/;
 /**
- * Apache access log (Common/Combined/CLF, plus `%D`-style timing).
- * Group 1 accepts an X-Forwarded-For chain ("client, proxy1, proxy2") because
- * Cloud Manager's httpdaccess log writes the forwarded chain, not a single IP —
- * requiring \S+ there made every proxied line fail to parse.
- * The trailing timing group keeps its unit (ms/us/s) so microseconds are not
- * silently reported as milliseconds.
+ * Access log line — Apache common/combined/CLF, and the Cloud Manager variants
+ * which prefix the same record with the pod and write the timestamp without
+ * brackets:
+ *
+ *   Apache combined : 10.0.0.5 - - [29/Mar/2026:00:00:00 +0000] "GET /a HTTP/1.1" 200 1234 "-" "curl"
+ *   aemaccess       : cm-p1-e1-aem-author-x - example@adobe.com 30/Apr/2020:17:37:14 +0000 "GET /a HTTP/1.1" 200 1141 "ref" "ua"
+ *   httpdaccess     : cm-p1-e1-aem-publish-x - - 17/Jul/2020:09:14:41 +0000 "GET /a HTTP/1.1" 200 715 "-" "ua"
+ *
+ * The prefix is always three tokens (client/pod, ident, user); a `cm-p…` first
+ * token is a pod, anything else is the client. The timestamp may be bracketed.
+ * Group 1 accepts an X-Forwarded-For chain; group 12 keeps the timing unit.
  */
-const APACHE_ACCESS_PATTERN = /^("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+(\S+?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3})\s+(\S+)(?:\s+"([^"]*)"\s+"([^"]*)")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
-const AEM_ACCESS_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\s+\[([^\]]+)\]\s+(\S+)\s+(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS|[A-Z]+)\s+(\S+)\s+(HTTP\/[\d.]+)\s+(\d{3})\s+(\S+)(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
+const ACCESS_LINE_PATTERN = /^("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+(\S+)\s+(\S+)\s+\[?(\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\]?\s+"([A-Z]+)\s+(\S+?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3})\s+(\S+)(?:\s+"([^"]*)"\s+"([^"]*)")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
+// Historical names: both families share the record shape, only the pod prefix differs.
+const APACHE_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
+const AEM_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
+const IS_CLOUD_MANAGER_POD = /^"?cm-p\d/;
 /**
  * Dispatcher log line. Two timestamp dialects are in use:
  *   classic AEM  — `[Sun Mar 29 00:00:00 2026] [I] [pid 1 (tid 2)] message`
@@ -62,7 +71,16 @@ const DISPATCHER_TIMESTAMP_PATTERN = '(?:[A-Za-z]{3}\\s+[A-Za-z]{3}\\s+\\d{1,2}\
 const DISPATCHER_LINE_PATTERN = new RegExp(
   `^\\[(${DISPATCHER_TIMESTAMP_PATTERN})\\]\\s+\\[([A-Za-z]+)\\]\\s+(?:\\[([^\\]]*)\\]\\s+)?(.*)$`
 );
-const HTTPD_ERROR_PATTERN = /^\[([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+\d{4})\]\s+\[([a-zA-Z0-9_.-]+):([a-zA-Z0-9]+)\]\s+\[pid\s+(\d+)(?::tid\s+(\d+))?\](?:\s+\[client\s+(\[[^\]]+\](?::\d+)?|[^\]]+)\])?\s+(?:(AH\d{5}):\s+)?(.*)$/;
+const HTTPD_ERROR_PATTERN = new RegExp(
+  // Timestamp: Apache 2.4 brackets it, Adobe's Cloud Manager form does not.
+  '^\\[?([A-Za-z]{3}\\s+[A-Za-z]{3}\\s+\\d{1,2}\\s+\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?\\s+\\d{4})\\]?\\s+'
+  + '\\[([a-zA-Z0-9_.-]+):([a-zA-Z0-9]+)\\]\\s+'
+  + '\\[pid\\s+(\\d+)(?::tid\\s+(\\d+))?\\]\\s*'
+  // Third bracket: `[client ip:port]` (IPv6 keeps its own brackets) on a plain
+  // Apache, or the pod name on Cloud Manager.
+  + '(?:\\[((?:client\\s+(?:\\[[^\\]]+\\](?::\\d+)?|[^\\]]+))|[^\\[\\]]+)\\]\\s*)?'
+  + '(?:(AH\\d{5}):\\s*)?(.*)$'
+);
 const ERROR_LOG_REQUEST_CONTEXT_PATTERN = /(?:^|]\s)(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS)\s+(\S+)\s+HTTP\/[\d.]+$/;
 const STREAM_HIGH_WATER_MARK = 512 * 1024;
 const MAX_SIGNATURE_SAMPLE_LINES = 3;
@@ -299,8 +317,9 @@ function detectLogFamilyFromLine(line) {
   if (trimmed.startsWith('{')) return 'cdn-json';
   if (DISPATCHER_LINE_PATTERN.test(trimmed)) return 'aem-dispatcher';
   if (HTTPD_ERROR_PATTERN.test(trimmed)) return 'httpd-error';
-  if (AEM_ACCESS_PATTERN.test(trimmed)) return 'aem-access';
-  if (APACHE_ACCESS_PATTERN.test(trimmed)) return 'apache-access';
+  if (ACCESS_LINE_PATTERN.test(trimmed)) {
+    return IS_CLOUD_MANAGER_POD.test(trimmed) ? 'aem-access' : 'apache-access';
+  }
   if (REQUEST_PATTERN.test(trimmed) || RESPONSE_PATTERN.test(trimmed)) return 'aem-request';
   if (LOG_PATTERN_SIMPLE.test(trimmed) || LOG_PATTERN_HTTP.test(trimmed) || LOG_PATTERN_CLOUD.test(trimmed) || LOG_PATTERN_ISO.test(trimmed) || /^\d{2}\.\d{2}\.\d{4}/.test(trimmed)) return 'aem-error';
   return null;
@@ -432,8 +451,13 @@ function scoreLogFamilies(lines) {
 
     if (DISPATCHER_LINE_PATTERN.test(line)) { counts.dispatcher++; seenRecord = true; considered++; continue; }
     if (HTTPD_ERROR_PATTERN.test(line)) { counts.httpderror++; seenRecord = true; considered++; continue; }
-    if (AEM_ACCESS_PATTERN.test(line)) { counts.access++; aemAccess++; seenRecord = true; considered++; continue; }
-    if (APACHE_ACCESS_PATTERN.test(line)) { counts.access++; apacheAccess++; seenRecord = true; considered++; continue; }
+    if (ACCESS_LINE_PATTERN.test(line)) {
+      counts.access++;
+      if (IS_CLOUD_MANAGER_POD.test(line)) aemAccess++; else apacheAccess++;
+      seenRecord = true;
+      considered++;
+      continue;
+    }
     if (REQUEST_PATTERN.test(line) || RESPONSE_PATTERN.test(line)) { counts.request++; seenRecord = true; considered++; continue; }
     if (line.startsWith('{') && parseCDNLine(line)) { counts.cdn++; seenRecord = true; considered++; continue; }
     if (
@@ -714,69 +738,53 @@ function parseAccessLine(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed) return null;
 
-  // Try AEM RequestLog access line format
-  const aemMatch = trimmed.match(AEM_ACCESS_PATTERN);
-  if (aemMatch) {
-    const [, timestamp, thread, clientIp, method, url, httpVersion, status, bytesToken, responseTimeToken, responseUnit] = aemMatch;
-    const parsedTimestamp = parseRequestTimestamp(timestamp);
-    const bytes = bytesToken !== '-' && !isNaN(parseInt(bytesToken, 10)) ? parseInt(bytesToken, 10) : 0;
-    const responseTime = normalizeAccessDuration(responseTimeToken, responseUnit);
-    return {
-      type: 'access',
-      timestamp: parsedTimestamp ? parsedTimestamp.toISOString().slice(0, 19) : timestamp,
-      rawTimestamp: timestamp,
-      parsedTimestamp,
-      thread,
-      threadId: thread,
-      clientIp,
-      forwardedFor: [],
-      method,
-      url,
-      httpVersion,
-      status: parseInt(status, 10),
-      bytes,
-      responseTime,
-      referrer: '',
-      userAgent: '',
-      pod: '',
-      direction: 'access',
-      rawLine: line
-    };
-  }
+  const match = trimmed.match(ACCESS_LINE_PATTERN);
+  if (!match) return null;
 
-  // Try Apache Combined / CLF format
-  const apacheMatch = trimmed.match(APACHE_ACCESS_PATTERN);
-  if (apacheMatch) {
-    const [, clientToken, timestamp, method, url, httpVersionRaw, status, bytesToken, referrer, userAgent, responseTimeToken, responseUnit] = apacheMatch;
-    const parsedTimestamp = parseRequestTimestamp(timestamp);
-    const httpVersion = httpVersionRaw ? (httpVersionRaw.startsWith('HTTP/') ? httpVersionRaw : `HTTP/${httpVersionRaw}`) : '';
-    const bytes = bytesToken && bytesToken !== '-' && !isNaN(parseInt(bytesToken, 10)) ? parseInt(bytesToken, 10) : 0;
-    const responseTime = normalizeAccessDuration(responseTimeToken, responseUnit);
-    const forwardedFor = splitForwardedFor(clientToken);
-    return {
-      type: 'access',
-      timestamp: parsedTimestamp ? parsedTimestamp.toISOString().slice(0, 19) : timestamp,
-      rawTimestamp: timestamp,
-      parsedTimestamp,
-      thread: '',
-      threadId: '',
-      clientIp: forwardedFor[0] || '',
-      forwardedFor: forwardedFor.length > 1 ? forwardedFor : [],
-      method,
-      url,
-      httpVersion,
-      status: parseInt(status, 10),
-      bytes,
-      responseTime,
-      referrer: referrer || '',
-      userAgent: userAgent || '',
-      pod: '',
-      direction: 'access',
-      rawLine: line
-    };
-  }
+  const [
+    , firstToken, secondToken, thirdToken, timestamp,
+    method, url, httpVersionRaw, status, bytesToken,
+    referrer, userAgent, responseTimeToken, responseUnit
+  ] = match;
 
-  return null;
+  const parsedTimestamp = parseRequestTimestamp(timestamp);
+  const httpVersion = httpVersionRaw
+    ? (httpVersionRaw.startsWith('HTTP/') ? httpVersionRaw : `HTTP/${httpVersionRaw}`)
+    : '';
+  const bytes = bytesToken && bytesToken !== '-' && !isNaN(parseInt(bytesToken, 10))
+    ? parseInt(bytesToken, 10)
+    : 0;
+  const responseTime = normalizeAccessDuration(responseTimeToken, responseUnit);
+
+  // Cloud Manager prefixes the same record with the pod: `cm-p… - - <ts> "GET …"`.
+  // A plain Apache/CLF line starts with the client (or an X-Forwarded-For chain).
+  const cloudManagerPod = IS_CLOUD_MANAGER_POD.test(firstToken);
+  const pod = cloudManagerPod ? firstToken.replace(/^"|"$/g, '') : '';
+  const clientToken = cloudManagerPod ? (secondToken === '-' ? '' : secondToken) : firstToken;
+  const forwardedFor = clientToken ? splitForwardedFor(clientToken) : [];
+
+  return {
+    type: 'access',
+    timestamp: parsedTimestamp ? parsedTimestamp.toISOString().slice(0, 19) : timestamp,
+    rawTimestamp: timestamp,
+    parsedTimestamp,
+    thread: '',
+    threadId: '',
+    pod,
+    clientIp: forwardedFor[0] || '',
+    forwardedFor: forwardedFor.length > 1 ? forwardedFor : [],
+    user: thirdToken && thirdToken !== '-' ? thirdToken : '',
+    method,
+    url,
+    httpVersion,
+    status: parseInt(status, 10),
+    bytes,
+    responseTime,
+    referrer: referrer || '',
+    userAgent: userAgent || '',
+    direction: 'access',
+    rawLine: line
+  };
 }
 
 /**
@@ -1211,29 +1219,37 @@ function parseHttpdErrorLine(line) {
 
   let clientIp = null;
   let clientPort = null;
+  let pod = '';
   if (clientToken) {
     const trimmedClient = clientToken.trim();
-    if (trimmedClient.startsWith('[')) {
-      const bracketEnd = trimmedClient.indexOf(']');
-      if (bracketEnd > 0) {
-        clientIp = trimmedClient.slice(1, bracketEnd);
-        const rest = trimmedClient.slice(bracketEnd + 1);
-        if (rest.startsWith(':')) {
-          clientPort = parseInt(rest.slice(1), 10) || null;
+    const clientMatch = trimmedClient.match(/^client\s+(.*)$/i);
+    if (!clientMatch) {
+      // Cloud Manager writes the pod where Apache writes the client.
+      pod = trimmedClient;
+    } else {
+      const clientValue = clientMatch[1].trim();
+      if (clientValue.startsWith('[')) {
+        const bracketEnd = clientValue.indexOf(']');
+        if (bracketEnd > 0) {
+          clientIp = clientValue.slice(1, bracketEnd);
+          const rest = clientValue.slice(bracketEnd + 1);
+          if (rest.startsWith(':')) {
+            clientPort = parseInt(rest.slice(1), 10) || null;
+          }
+        } else {
+          clientIp = clientValue;
+        }
+      } else if (clientValue.includes(':')) {
+        const parts = clientValue.split(':');
+        if (parts.length > 2) {
+          clientIp = clientValue;
+        } else {
+          clientIp = parts[0];
+          clientPort = parseInt(parts[1], 10) || null;
         }
       } else {
-        clientIp = trimmedClient;
+        clientIp = clientValue;
       }
-    } else if (trimmedClient.includes(':')) {
-      const parts = trimmedClient.split(':');
-      if (parts.length > 2) {
-        clientIp = trimmedClient;
-      } else {
-        clientIp = parts[0];
-        clientPort = parseInt(parts[1], 10) || null;
-      }
-    } else {
-      clientIp = trimmedClient;
     }
   }
 
@@ -1244,6 +1260,7 @@ function parseHttpdErrorLine(line) {
     level,
     pid,
     tid,
+    pod,
     clientIp,
     clientPort,
     errorCode: errorCode || null,

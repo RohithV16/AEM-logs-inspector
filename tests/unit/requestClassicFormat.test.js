@@ -50,6 +50,17 @@ describe('classic AEM request.log without the Cloud Manager pod', () => {
     expect(payload.results.map(row => row.url).sort()).toEqual(['/path/x', '/path/y']);
   });
 
+  test('the Cloud Service arrow spelling (`>` / `<`) parses', async () => {
+    const cs = path.join(FIXTURES, 'author_aemrequest_cs.log');
+    const signature = await detectLogSignature(cs);
+    expect(signature.logType).toBe('request');
+
+    const { logType, payload } = await analyzeResolvedLogFile(cs);
+    expect(logType).toBe('request');
+    expect(payload.summary.totalRequests).toBe(2);
+    expect(payload.summary.avgResponseTime).toBe(374);
+  });
+
   test('the README request-log example is parseable', () => {
     // README.md "AEM Request Logs" example — the docs must show a line the parser accepts.
     const lines = [

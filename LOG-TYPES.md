@@ -38,12 +38,21 @@ Formats are not one shape each; the parser accepts the dialects documented below
   durations, and write `[action miss]` or `[actionmiss]`. All of them parse to the
   same payload (`method`, `url`, `status`, `responseTime`, `farm`, `renderer`,
   `cacheStatus`, `pod`, `requestAction`).
-- **Request** — `31/Mar/2009:11:32:57 +0200 [379] -> GET /path HTTP/1.1`, with the
-  Cloud Manager `[cm-p…]` pod suffix optional on both `->` and `<-` lines.
-- **Access** — Apache common/combined/CLF and AEM `timestamp [thread] ip METHOD …`,
-  timing suffix `ms`/`us`/`s`, X-Forwarded-For chains.
-- **HTTPD error** — `[Day Mon DD HH:MM:SS.micro YYYY] [module:level] [pid N:tid N]
-  [client ip:port] AHnnnnn: message`.
+- **Access** — one record shape, two prefixes. Plain Apache common/combined:
+  `10.0.0.5 - - [29/Mar/2026:00:00:00 +0000] "GET /a HTTP/1.1" 200 1234 "-" "curl"`.
+  Cloud Manager prefixes the same record with the pod and drops the brackets:
+  `cm-p1-e1-aem-author-x - example@adobe.com 30/Apr/2020:17:37:14 +0000 "GET /a HTTP/1.1" 200 1141 "ref" "ua"`.
+  A `cm-p…` first token means the pod (and family `aem-access`), otherwise the
+  token is the client (or an X-Forwarded-For chain). Timing suffix `ms`/`us`/`s`
+  is honoured; `-` for client/user/bytes degrades to empty/0.
+- **HTTPD error** — Apache 2.4 `[Day Mon DD HH:MM:SS.micro YYYY] [module:level]
+  [pid N:tid N] [client ip:port] AHnnnnn: message` and the Cloud Manager form
+  `Fri Jul 17 02:19:48.093820 2020 [mpm_worker:notice] [pid 1:tid …] [cm-p…]
+  AH00292: …` — the timestamp may be unbracketed and the third bracket is the pod
+  rather than the client.
+- **Request** — `31/Mar/2009:11:32:57 +0200 [379] -> GET /path HTTP/1.1` (AEM 6.5)
+  and `29/Apr/2020:19:14:21 +0000 [137] > POST /path HTTP/1.1 [cm-p…]` (Cloud
+  Service): both arrows, pod optional.
 - **Error** — Cloud Manager (`[cm-p…] *LEVEL* [thread]`), simple, HTTP-context and
   ISO variants; unindented exception lines are continuations, not records.
 - **CDN** — JSON lines with `timestamp` + `status`; missing timing fields degrade
