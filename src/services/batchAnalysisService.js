@@ -477,7 +477,13 @@ function collectMergedErrorStats(stats, event) {
     if (pkg) addMergedCount(stats.packages, pkg);
   }
 
-  const packageToken = event.instanceId || thread;
+  /* normalizeCorrelationEvent stores the bracket token as `pod` (from
+     entry.instanceId) and never sets instanceId, so reading instanceId here left
+     the payload's `pods` bucket empty while filterOptions.pods advertised the
+     same pod and the dashboard rendered it with no count. Keyed on `pod` it
+     matches errorLogService's per-file bucket. */
+  const pod = event.pod || event.instanceId || '';
+  const packageToken = pod || thread;
   if (packageToken) {
     if (thread) addMergedCount(stats.threads, thread);
     if (pkg) {
@@ -486,8 +492,8 @@ function collectMergedErrorStats(stats, event) {
     }
   }
 
-  if (event.instanceId) {
-    addMergedCount(stats.pods, event.instanceId);
+  if (pod) {
+    addMergedCount(stats.pods, pod);
   }
 
   const exceptionNames = [
