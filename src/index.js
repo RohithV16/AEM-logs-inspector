@@ -9,11 +9,28 @@ const { validateFilePath } = require('./utils/files');
 function parseArgs(argv) {
   const [firstArg, secondArg, ...rest] = argv;
 
-  if (firstArg === 'cloudmanager' && (secondArg === 'analyze' || secondArg === 'tail')) {
+  // `cloudmanager` is a subcommand too, with its own actions. A missing or
+  // mistyped action used to fall through to the local branch, so the word
+  // "cloudmanager" became the path and the CLI answered with the extension
+  // rule ("Invalid file type ...") instead of naming the bad action.
+  if (firstArg === 'cloudmanager') {
+    if (secondArg === 'analyze' || secondArg === 'tail') {
+      return {
+        mode: 'cloudmanager',
+        action: secondArg,
+        flags: parseFlags(rest)
+      };
+    }
+
+    // `cloudmanager` is a subcommand too, with its own actions. A missing or
+    // mistyped action used to fall through to the local branch, so the word
+    // "cloudmanager" became the path and the CLI answered with the extension
+    // rule ("Invalid file type ...") instead of naming the bad action.
     return {
-      mode: 'cloudmanager',
-      action: secondArg,
-      flags: parseFlags(rest)
+      mode: 'usage',
+      error: secondArg
+        ? `Unknown cloudmanager action: "${secondArg}". Expected "analyze" or "tail".`
+        : null
     };
   }
 
@@ -362,6 +379,14 @@ async function run() {
   const options = parseArgs(process.argv.slice(2));
 
   try {
+    if (options.mode === 'usage') {
+      if (options.error) {
+        console.error(`Error: ${options.error}`);
+      }
+      printUsage();
+      process.exit(1);
+    }
+
     if (options.mode === 'cloudmanager') {
       if (options.action === 'tail') {
         await runCloudManagerTail(options.flags);
