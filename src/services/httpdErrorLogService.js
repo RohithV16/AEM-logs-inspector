@@ -1,12 +1,13 @@
 const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
-const { createHttpdErrorLogStream, parseHttpdErrorTimestamp } = require('../parser');
+const { createHttpdErrorLogStream } = require('../parser');
 const { normalizeMessage } = require('../grouper');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
 const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
 const { isSafeRegex } = require('../utils/regex');
+const { getHourBucket: canonicalHourBucket } = require('./correlationService');
 
 /* === Core Analysis === */
 
@@ -60,21 +61,18 @@ function runAnalysisWorker(filePath, onProgress) {
 
 /**
  * Derives an hourly bucket string (YYYY-MM-DD HH) from an HTTPD error log entry.
+ * The bucket is the wall clock written in the line, derived by the single
+ * canonical helper — same as request/access/CDN/dispatcher/error-log. Building
+ * it from Date getters made the key depend on the host zone: a line written
+ * 02:30 on a spring-forward day fell into hour 03 on Europe/Berlin hosts and
+ * hour 02 everywhere else, so the same bundle produced different timelines on
+ * CI and on a developer machine (and could not be joined with other log types).
  * @param {Object} entry - Parsed HTTPD error log entry
  * @returns {string|null} Hourly key or null if unparseable
  */
 function getHourBucket(entry) {
-  const d = entry.parsedTimestamp instanceof Date && !isNaN(entry.parsedTimestamp.getTime())
-    ? entry.parsedTimestamp
-    : (entry.timestamp ? parseHttpdErrorTimestamp(entry.timestamp) : null);
-
-  if (!d || isNaN(d.getTime())) return null;
-
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  const hh = String(d.getHours()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd} ${hh}`;
+  if (!entry || !entry.timestamp) return null;
+  return canonicalHourBucket(entry.timestamp);
 }
 
 /**

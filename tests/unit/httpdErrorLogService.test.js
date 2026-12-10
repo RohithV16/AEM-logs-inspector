@@ -1,10 +1,13 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
+const { getHourBucket: canonicalHourBucket } = require('../../src/services/correlationService');
 const {
   analyzeHttpdErrorLog,
   analyzeHttpdErrorLogFromStream,
   buildHttpdErrorFilter,
+  getHourBucket,
   countAndExtractHttpdErrorEntries,
   countAndExtractHttpdErrorEntriesFromStream,
   countMatchingHttpdErrorEntries,
@@ -146,6 +149,51 @@ describe('httpdErrorLogService', () => {
         info: 1,
         debug: 2
       });
+    });
+
+    test('buckets the wall clock written in the line, not the host zone', async () => {
+      /* A spring-forward day: 02:30 does not exist on Europe/Berlin. Building
+         the key from Date getters moved that line into hour 03 on a Berlin host
+         while UTC/IST hosts kept hour 02, so the same log gave different
+         timelines per machine. The bucket must follow the written fields. */
+      const gapLog = path.join(tempDir, 'dst_gap.log');
+      fs.writeFileSync(gapLog, [
+        'Sun Mar 29 02:30:00.000000 2026 [core:error] [pid 1:tid 2] [client 10.0.0.9] AH00001: gap',
+        'Sun Mar 29 03:30:00.000000 2026 [core:warn] [pid 1:tid 2] [client 10.0.0.9] AH00002: after'
+      ].join('\n'), 'utf8');
+
+      const script = `
+        const svc = require(${JSON.stringify(path.join(__dirname, '..', '..', 'src', 'services', 'httpdErrorLogService'))});
+        svc.analyzeHttpdErrorLog(${JSON.stringify(gapLog)}).then(r => console.log(JSON.stringify(r.timeline)));
+      `;
+      const zones = ['UTC', 'Europe/Berlin', 'Asia/Kolkata'];
+      for (const zone of zones) {
+        const out = execFileSync(process.execPath, ['-e', script], {
+          env: { ...process.env, TZ: zone },
+          encoding: 'utf8'
+        }).trim();
+        expect({ zone, timeline: JSON.parse(out) }).toEqual({
+          zone,
+          timeline: {
+            '2026-03-29 02': { total: 1, errors: 1, warnings: 0, notices: 0, info: 0, debug: 0 },
+            '2026-03-29 03': { total: 1, errors: 0, warnings: 1, notices: 0, info: 0, debug: 0 }
+          }
+        });
+      }
+    });
+
+    test('delegates to the canonical hourly derivation for every dialect', () => {
+      const stamps = [
+        'Sun Mar 29 02:30:00.000000 2026',
+        '[Wed Oct 11 14:32:52 2000]',
+        'Fri Jul 17 02:19:48.093820 2020',
+        '29/Mar/2026:05:10:01 +0000'
+      ];
+      for (const timestamp of stamps) {
+        expect(getHourBucket({ timestamp })).toBe(canonicalHourBucket(timestamp));
+      }
+      expect(getHourBucket({})).toBeNull();
+      expect(getHourBucket(null)).toBeNull();
     });
 
     test('returns sorted filterOptions and top results', async () => {
