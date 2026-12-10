@@ -661,15 +661,18 @@ async function* createNormalizedEventIterator(filePath, logType, options = {}) {
   const compact = options.compact !== false;
 
   for await (const entry of createEntryStream(filePath, logType)) {
-    if (tracker) {
-      trackSourceEntry(tracker, entry);
-    }
-
     const normalized = normalizeCorrelationEvent(entry, { filePath, logType });
     const event = compact ? stripHeavyFields(normalized) : normalized;
+
+    // Track only the entries the matcher keeps. Counting before the matcher made
+    // every summary aggregate describe the unfiltered file: an advanced rule that
+    // kept nothing still reported "2 errors / 1 warning / 2 requests" next to
+    // totalEvents 0 and byType.events 0, so the dashboard showed errors for a
+    // batch whose event list was empty.
     if (!matcher(event)) continue;
 
     if (tracker) {
+      trackSourceEntry(tracker, entry);
       tracker.matchedEvents++;
     }
     yield event;
