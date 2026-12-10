@@ -2614,6 +2614,15 @@ function setDateRangeBounds(timeline, logType) {
   if (!keys.length) return;
 
   function parseKey(key) {
+    /* Canonical axis first: every log type now keys its timeline "YYYY-MM-DD HH"
+       (getHourBucket). Before, this switch assumed the legacy shapes and, once
+       the API moved, built "undefined-undefined-2026-04-05" out of an ISO key —
+       which the server then (correctly) rejected as an invalid `from`. */
+    const canonical = String(key || '').match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2})/);
+    if (canonical) {
+      return { date: canonical[1], hour: canonical[2] };
+    }
+
     if (logType === 'error') {
       const [datePart, hour] = key.split(' ');
       const [dd, mm, yyyy] = datePart.split('.');
@@ -2628,9 +2637,19 @@ function setDateRangeBounds(timeline, logType) {
     }
   }
 
+  const isIsoDate = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+  const isHour = value => /^\d{2}$/.test(String(value || ''));
+
   const sorted = keys.sort((a, b) => parseKey(a).date.localeCompare(parseKey(b).date));
   const first = parseKey(sorted[0]);
   const last = parseKey(sorted[sorted.length - 1]);
+
+  /* A key shape we cannot read must leave the pickers empty rather than seeding
+     them with "undefined-…", which the API rejects (a bound that cannot be
+     parsed is reported, not ignored). */
+  if (!isIsoDate(first.date) || !isHour(first.hour) || !isIsoDate(last.date) || !isHour(last.hour)) {
+    return;
+  }
 
   const firstTime = `${first.date} ${first.hour}:00:00`;
   const lastTime = `${last.date} ${last.hour}:59:59`;
