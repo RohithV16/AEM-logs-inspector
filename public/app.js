@@ -333,6 +333,13 @@ function getWorkspaceStorageSnapshot() {
       minResponseTime: document.getElementById('minResponseTime')?.value || '',
       maxResponseTime: document.getElementById('maxResponseTime')?.value || ''
     },
+    access: {
+      method: document.getElementById('accessMethodFilter')?.value || '',
+      status: document.getElementById('accessStatusFilter')?.value || '',
+      clientIp: document.getElementById('accessClientIpFilter')?.value || '',
+      minResponseTime: document.getElementById('accessMinResponseTime')?.value || '',
+      maxResponseTime: document.getElementById('accessMaxResponseTime')?.value || ''
+    },
     cdn: {
       method: document.getElementById('cdnMethodFilter')?.value || '',
       status: document.getElementById('cdnStatusFilter')?.value || '',
@@ -374,6 +381,7 @@ function countActiveFilters() {
 
   [
     'methodFilter', 'statusFilter', 'podFilter', 'minResponseTime', 'maxResponseTime',
+    'accessMethodFilter', 'accessStatusFilter', 'accessClientIpFilter', 'accessMinResponseTime', 'accessMaxResponseTime',
     'cdnMethodFilter', 'cdnStatusFilter', 'cacheStatusFilter', 'countryFilter',
     'popFilter', 'hostFilter', 'minTtfb', 'maxTtfb',
     'dispatcherActionFilter', 'dispatcherFarmFilter', 'dispatcherCacheFilter',
@@ -695,6 +703,7 @@ function restoreWorkspaceState() {
   if (categoryFilter && saved.category) categoryFilter.value = saved.category;
 
   const requestState = saved.request || {};
+  const accessState = saved.access || {};
   const cdnState = saved.cdn || {};
   const dispatcherState = saved.dispatcher || {};
   const httpdErrorState = saved.httpderror || {};
@@ -704,6 +713,11 @@ function restoreWorkspaceState() {
     podFilter: requestState.pod,
     minResponseTime: requestState.minResponseTime,
     maxResponseTime: requestState.maxResponseTime,
+    accessMethodFilter: accessState.method,
+    accessStatusFilter: accessState.status,
+    accessClientIpFilter: accessState.clientIp,
+    accessMinResponseTime: accessState.minResponseTime,
+    accessMaxResponseTime: accessState.maxResponseTime,
     cdnMethodFilter: cdnState.method,
     cdnStatusFilter: cdnState.status,
     cacheStatusFilter: cdnState.cache,
@@ -3375,6 +3389,11 @@ async function handleAnalysisComplete(data, context = {}) {
   // Store the log type
   currentLogType = data.logType || 'error';
 
+  if (data.warning) {
+    // Detected, but nothing parsed (wrong parser or an unexpected variant) — say so
+    // instead of rendering an empty workspace.
+    showToast(data.warning, 'error');
+  }
   if (currentLogType === 'error') {
     resetErrorFilterState({ preserveDates: true });
   }
@@ -3392,11 +3411,13 @@ async function handleAnalysisComplete(data, context = {}) {
     ? 'httpdErrorFilters'
     : currentLogType === 'dispatcher'
       ? 'dispatcherFilters'
-      : currentLogType === 'request'
-        ? 'requestFilters'
-        : currentLogType === 'cdn'
-          ? 'cdnFilters'
-          : 'errorFilters';
+      : currentLogType === 'access'
+        ? 'accessFilters'
+        : currentLogType === 'request'
+          ? 'requestFilters'
+          : currentLogType === 'cdn'
+            ? 'cdnFilters'
+            : 'errorFilters';
   const filterPanel = document.getElementById(filterPanelId);
   if (filterPanel) filterPanel.classList.remove('hidden');
   
@@ -3449,6 +3470,12 @@ async function handleAnalysisComplete(data, context = {}) {
     populateSelect('methodFilter', filterOptions.methods || [], 'All Methods');
     populateSelect('statusFilter', filterOptions.statuses || [], 'All Status Codes');
     populateSelect('podFilter', filterOptions.pods || [], 'All Pods');
+  } else if (currentLogType === 'access') {
+    // Access log filters: method/status/client IP instead of severity/logger
+    const filterOptions = data.filterOptions || {};
+    populateSelect('accessMethodFilter', filterOptions.methods || [], 'All Methods');
+    populateSelect('accessStatusFilter', filterOptions.statuses || [], 'All Status Codes');
+    populateSelect('accessClientIpFilter', filterOptions.clientIps || [], 'All Clients');
   } else if (currentLogType === 'cdn') {
     // CDN log filters
     const filterOptions = data.filterOptions || {};
@@ -3501,20 +3528,27 @@ async function handleBatchAnalysisComplete(data, input) {
   const filterPanel = document.getElementById(
     currentBatchLogType === 'request'
       ? 'requestFilters'
-      : currentBatchLogType === 'cdn'
-        ? 'cdnFilters'
-        : currentBatchLogType === 'dispatcher'
-          ? 'dispatcherFilters'
-          : currentBatchLogType === 'httpderror'
-            ? 'httpdErrorFilters'
-            : currentBatchLogType === 'mixed'
-              ? 'mixedFilters'
-              : 'errorFilters'
+      : currentBatchLogType === 'access'
+        ? 'accessFilters'
+        : currentBatchLogType === 'cdn'
+          ? 'cdnFilters'
+          : currentBatchLogType === 'dispatcher'
+            ? 'dispatcherFilters'
+            : currentBatchLogType === 'httpderror'
+              ? 'httpdErrorFilters'
+              : currentBatchLogType === 'mixed'
+                ? 'mixedFilters'
+                : 'errorFilters'
   );
   if (filterPanel) filterPanel.classList.remove('hidden');
 
   if (currentBatchLogType === 'error') {
     applyErrorFilterSidebarResponse(data);
+  } else if (currentBatchLogType === 'access') {
+    const filterOptions = data.filterOptions || {};
+    populateSelect('accessMethodFilter', filterOptions.methods || [], 'All Methods');
+    populateSelect('accessStatusFilter', filterOptions.statuses || [], 'All Status Codes');
+    populateSelect('accessClientIpFilter', filterOptions.clientIps || [], 'All Clients');
   } else if (currentBatchLogType === 'request') {
     const filterOptions = data.filterOptions || {};
     populateSelect('methodFilter', filterOptions.methods || [], 'All Methods');
@@ -4035,6 +4069,18 @@ function getCurrentRequestFilterPayload() {
   return filters;
 }
 
+function getCurrentAccessFilterPayload() {
+  const filters = {};
+
+  if (document.getElementById('accessMethodFilter')?.value) filters.method = document.getElementById('accessMethodFilter').value;
+  if (document.getElementById('accessStatusFilter')?.value) filters.status = document.getElementById('accessStatusFilter').value;
+  if (document.getElementById('accessClientIpFilter')?.value) filters.clientIp = document.getElementById('accessClientIpFilter').value;
+  if (document.getElementById('accessMinResponseTime')?.value) filters.minTime = document.getElementById('accessMinResponseTime').value;
+  if (document.getElementById('accessMaxResponseTime')?.value) filters.maxTime = document.getElementById('accessMaxResponseTime').value;
+
+  return filters;
+}
+
 function getCurrentCDNFilterPayload() {
   const filters = {};
 
@@ -4105,7 +4151,8 @@ function getCurrentHttpdErrorFilterPayload() {
 }
 
 function getCurrentLogFilterPayload() {
-  if (currentLogType === 'request' || currentLogType === 'access') return getCurrentRequestFilterPayload();
+  if (currentLogType === 'request') return getCurrentRequestFilterPayload();
+  if (currentLogType === 'access') return getCurrentAccessFilterPayload();
   if (currentLogType === 'cdn') return getCurrentCDNFilterPayload();
   if (currentLogType === 'dispatcher') return getCurrentDispatcherFilterPayload();
   if (currentLogType === 'httpderror') return getCurrentHttpdErrorFilterPayload();
@@ -4422,11 +4469,12 @@ clearFiltersBtn.addEventListener('click', () => {
   rawEventsSearch = '';
   resetErrorFilterState();
   const requestFilterIds = ['methodFilter', 'statusFilter', 'podFilter', 'minResponseTime', 'maxResponseTime'];
+  const accessFilterIds = ['accessMethodFilter', 'accessStatusFilter', 'accessClientIpFilter', 'accessMinResponseTime', 'accessMaxResponseTime'];
   const cdnFilterIds = ['cdnMethodFilter', 'cdnStatusFilter', 'cacheStatusFilter', 'countryFilter', 'popFilter', 'hostFilter', 'minTtfb', 'maxTtfb'];
   const dispatcherFilterIds = ['dispatcherActionFilter', 'dispatcherFarmFilter', 'dispatcherCacheFilter'];
   const httpdErrorFilterIds = ['httpdModuleFilter', 'httpdErrorCodeFilter'];
 
-  [...requestFilterIds, ...cdnFilterIds, ...dispatcherFilterIds, ...httpdErrorFilterIds].forEach((id) => {
+  [...requestFilterIds, ...accessFilterIds, ...cdnFilterIds, ...dispatcherFilterIds, ...httpdErrorFilterIds].forEach((id) => {
     const element = document.getElementById(id);
     if (element) element.value = '';
   });
@@ -4932,7 +4980,18 @@ async function fetchRawEvents(page = 1, options = {}) {
 
     if (rawSearchInput.value) body.search = rawSearchInput.value;
     if (categoryFilter.value) body.category = categoryFilter.value;
-  } else if (currentLogType === 'request' || currentLogType === 'access') {
+  } else if (currentLogType === 'access') {
+    const methodFilter = document.getElementById('accessMethodFilter');
+    const statusFilter = document.getElementById('accessStatusFilter');
+    const clientIpFilter = document.getElementById('accessClientIpFilter');
+    const minTimeFilter = document.getElementById('accessMinResponseTime');
+    const maxTimeFilter = document.getElementById('accessMaxResponseTime');
+    if (methodFilter?.value) body.method = methodFilter.value;
+    if (statusFilter?.value) body.httpStatus = statusFilter.value;
+    if (clientIpFilter?.value) body.clientIp = clientIpFilter.value;
+    if (minTimeFilter?.value) body.minResponseTime = minTimeFilter.value;
+    if (maxTimeFilter?.value) body.maxResponseTime = maxTimeFilter.value;
+  } else if (currentLogType === 'request') {
     const methodFilter = document.getElementById('methodFilter');
     const statusFilter = document.getElementById('statusFilter');
     const podFilter = document.getElementById('podFilter');
@@ -5063,8 +5122,10 @@ function renderRawEvents(events, total, page, perPage, logType = 'error') {
   events.forEach((evt, i) => {
     if (logType === 'batch') {
       html += renderBatchEvent(evt, i);
-    } else if (logType === 'request' || logType === 'access') {
+    } else if (logType === 'request') {
       html += renderRequestEvent(evt, i);
+    } else if (logType === 'access') {
+      html += renderAccessEvent(evt, i);
     } else if (logType === 'cdn') {
       html += renderCDNEvent(evt, i);
     } else if (logType === 'dispatcher') {
@@ -5236,6 +5297,47 @@ function renderRequestEvent(evt, i) {
         <span class="status-badge ${statusClass}">${evt.status}</span>
         <span class="response-time">${evt.responseTime}ms</span>
         <button class="raw-event-pin ${pinned ? 'active' : ''}" type="button" onclick="event.stopPropagation(); togglePinnedEventByIndex(${i}, 'request')">${pinned ? 'Pinned' : 'Pin'}</button>
+        <span class="expand-arrow">&#9654;</span>
+      </div>
+      <div class="event-details">
+        <div class="event-details-tabs">
+          <button class="detail-tab active" data-tab="json">JSON</button>
+          <button class="copy-stack-btn" onclick="event.stopPropagation(); copyEventJson(this, ${i})">Copy JSON</button>
+        </div>
+        <div class="tab-content json-tab active">${jsonHtml}</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderAccessEvent(evt, i) {
+  const statusClass = evt.status >= 400 ? 'error' : evt.status >= 300 ? 'warn' : 'success';
+  const pinned = isPinnedEvent(evt, 'access');
+  const messageText = buildEventMessage(evt, 'access');
+  const timing = Number(evt.responseTime || 0);
+  const jsonEntry = {
+    timestamp: evt.timestamp,
+    clientIp: evt.clientIp,
+    forwardedFor: evt.forwardedFor || [],
+    method: evt.method,
+    url: evt.url,
+    status: evt.status,
+    bytes: evt.bytes,
+    responseTime: evt.responseTime,
+    userAgent: evt.userAgent,
+    referrer: evt.referrer
+  };
+  const jsonHtml = `<pre class="json-view">${highlightText(JSON.stringify(jsonEntry, null, 2), rawEventsSearch)}</pre>`;
+
+  return `
+    <div class="raw-event ${statusClass}" data-index="${i}" style="animation-delay:${i * 30}ms">
+      <div class="raw-event-header">
+        <span class="level-badge ${statusClass}">${escapeHtml(evt.method || 'REQ')}</span>
+        <span class="event-time">${escapeHtml(evt.timestamp)}</span>
+        <span class="event-message" title="${escapeHtml(messageText)}">${highlightText(messageText, rawEventsSearch)}</span>
+        <span class="status-badge ${statusClass}">${evt.status}</span>
+        <span class="response-time">${timing}ms</span>
+        <button class="raw-event-pin ${pinned ? 'active' : ''}" type="button" onclick="event.stopPropagation(); togglePinnedEventByIndex(${i}, 'access')">${pinned ? 'Pinned' : 'Pin'}</button>
         <span class="expand-arrow">&#9654;</span>
       </div>
       <div class="event-details">
@@ -5773,6 +5875,7 @@ initSearchableDropdown('exceptionDropdown', 'exceptionFilter', 'exceptionSelect'
 [
   'methodFilter', 'statusFilter', 'podFilter',
   'cdnMethodFilter', 'cdnStatusFilter', 'cacheStatusFilter', 'countryFilter', 'popFilter', 'hostFilter',
+  'accessMethodFilter', 'accessStatusFilter', 'accessClientIpFilter',
   'dispatcherActionFilter', 'dispatcherFarmFilter', 'dispatcherCacheFilter',
   'httpdModuleFilter', 'httpdErrorCodeFilter'
 ].forEach((id) => {
@@ -5780,7 +5883,7 @@ initSearchableDropdown('exceptionDropdown', 'exceptionFilter', 'exceptionSelect'
   if (select) select.addEventListener('change', applyRawEventFilters);
 });
 
-['minResponseTime', 'maxResponseTime', 'minTtfb', 'maxTtfb'].forEach((id) => {
+['minResponseTime', 'maxResponseTime', 'minTtfb', 'maxTtfb', 'accessMinResponseTime', 'accessMaxResponseTime'].forEach((id) => {
   const input = document.getElementById(id);
   if (!input) return;
   input.addEventListener('change', applyRawEventFilters);

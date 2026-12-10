@@ -2,6 +2,7 @@
 const fs = require('fs');
 const readline = require('readline');
 const zlib = require('zlib');
+const { resolveLogTypeFromFileName, getLogFamily } = require('./logTypes');
 
 /**
  * Cloud Manager format: timestamp [pod] *LEVEL* [thread] logger message
@@ -39,13 +40,28 @@ const REQUEST_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(\
  * Used to capture response status and timing from AEM instances
  */
 const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(\d+)\] <- (\d{3}) (.+?) (\d+)ms \[([^\]]+)\]$/;
-const APACHE_ACCESS_PATTERN = /^(\S+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+(\S+?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3})\s+(\S+)(?:\s+"([^"]*)"\s+"([^"]*)")?(?:\s+(\d+)(?:ms|us)?)?$/;
-const AEM_ACCESS_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\s+\[([^\]]+)\]\s+(\S+)\s+(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS|[A-Z]+)\s+(\S+)\s+(HTTP\/[\d.]+)\s+(\d{3})\s+(\S+)(?:\s+(\d+)(?:ms)?)?$/;
+/**
+ * Apache access log (Common/Combined/CLF, plus `%D`-style timing).
+ * Group 1 accepts an X-Forwarded-For chain ("client, proxy1, proxy2") because
+ * Cloud Manager's httpdaccess log writes the forwarded chain, not a single IP —
+ * requiring \S+ there made every proxied line fail to parse.
+ * The trailing timing group keeps its unit (ms/us/s) so microseconds are not
+ * silently reported as milliseconds.
+ */
+const APACHE_ACCESS_PATTERN = /^("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+(\S+?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3})\s+(\S+)(?:\s+"([^"]*)"\s+"([^"]*)")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
+const AEM_ACCESS_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\s+\[([^\]]+)\]\s+(\S+)\s+(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS|[A-Z]+)\s+(\S+)\s+(HTTP\/[\d.]+)\s+(\d{3})\s+(\S+)(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
 const DISPATCHER_LINE_PATTERN = /^\[([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\]\s+\[([A-Za-z]+)\]\s+\[pid\s+(\d+)(?:\s+\(tid\s+(\d+)\))?\]\s+(.*)$/;
 const HTTPD_ERROR_PATTERN = /^\[([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+\d{4})\]\s+\[([a-zA-Z0-9_.-]+):([a-zA-Z0-9]+)\]\s+\[pid\s+(\d+)(?::tid\s+(\d+))?\](?:\s+\[client\s+(\[[^\]]+\](?::\d+)?|[^\]]+)\])?\s+(?:(AH\d{5}):\s+)?(.*)$/;
 const ERROR_LOG_REQUEST_CONTEXT_PATTERN = /(?:^|]\s)(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS)\s+(\S+)\s+HTTP\/[\d.]+$/;
 const STREAM_HIGH_WATER_MARK = 512 * 1024;
 const MAX_SIGNATURE_SAMPLE_LINES = 3;
+// Content detection samples this many non-empty lines before deciding the type.
+// Five lines (the old window) was enough for a canonical Cloud Manager file and
+// useless for anything else: one rotated header, or a .gz read as binary, threw it.
+const DETECTION_SAMPLE_LINES = 50;
+// Below this share of matching lines the signature carries a warning, so a
+// dashboard that renders almost nothing can explain itself.
+const DETECTION_MIN_MATCH_RATIO = 0.6;
 
 const MONTH_NAMES_MAP = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 const DISPATCHER_LEVEL_MAP = {
@@ -224,37 +240,10 @@ function parseErrorRequestContext(context) {
 }
 
 function getLogTypeFromFileName(filePath) {
-  const fileName = String(filePath || '').toLowerCase();
-
-  if (fileName.includes('httpderror') || fileName.includes('httpd_error') || fileName.includes('error_log')) {
-    return 'httpderror';
-  }
-  if (
-    fileName.includes('aemaccess') ||
-    fileName.includes('httpdaccess') ||
-    fileName.includes('access.log') ||
-    fileName.includes('access_log')
-  ) {
-    return 'access';
-  }
-  if (fileName.includes('aemdispatcher') || fileName.includes('dispatcher')) {
-    return 'dispatcher';
-  }
-  if (fileName.includes('aemerror') || fileName.includes('error') || fileName.includes('_error')) {
-    return 'error';
-  }
-  if (
-    fileName.includes('aemrequest') ||
-    fileName.includes('request') ||
-    fileName.includes('_request')
-  ) {
-    return 'request';
-  }
-  if (fileName.includes('cdn')) {
-    return 'cdn';
-  }
-
-  return null;
+  // Alias table lives in logTypes.js so the parser, services, routes and UI all
+  // agree on what a Cloud Manager log name means (`httperror`, `aemhttpderror`
+  // and `httpdaccess` included).
+  return resolveLogTypeFromFileName(filePath);
 }
 
 function detectLogTypeFromLine(line) {
@@ -283,92 +272,221 @@ function detectLogFamilyFromLine(line) {
   return null;
 }
 
-function buildUnsupportedSignature(filePath, sampleLines = [], detectedBy = 'content') {
+function buildUnsupportedSignature(filePath, sampleLines = [], detectedBy = 'content', reason = '') {
   return {
     logType: 'unknown',
     logFamily: 'unknown',
     supported: false,
-    unsupportedReason: 'Unknown log format. The file does not match any supported parser yet.',
+    unsupportedReason: reason || 'Unknown log format. The file does not match any supported parser yet.',
     detectedBy,
     sampleLines: sampleLines.slice(0, MAX_SIGNATURE_SAMPLE_LINES),
+    matchedLines: 0,
+    consideredLines: sampleLines.length,
+    matchRatio: 0,
+    warning: '',
     fileName: String(filePath || '').split('/').pop() || String(filePath || '')
   };
 }
 
-function buildSignatureFromLogType(logType, detectedBy = 'filename', sampleLines = []) {
-  if (logType === 'error') {
-    return { logType, logFamily: 'aem-error', supported: true, unsupportedReason: '', detectedBy, sampleLines };
-  }
-  if (logType === 'request') {
-    const logFamily = sampleLines.some((line) => APACHE_ACCESS_PATTERN.test(String(line || '').trim()))
-      ? 'apache-access'
-      : 'aem-request';
-    return { logType, logFamily, supported: true, unsupportedReason: '', detectedBy, sampleLines };
-  }
-  if (logType === 'access') {
-    const logFamily = sampleLines.some((line) => AEM_ACCESS_PATTERN.test(String(line || '').trim()))
-      ? 'aem-access'
-      : 'apache-access';
-    return { logType, logFamily, supported: true, unsupportedReason: '', detectedBy, sampleLines };
-  }
-  if (logType === 'dispatcher') {
-    return { logType, logFamily: 'aem-dispatcher', supported: true, unsupportedReason: '', detectedBy, sampleLines };
-  }
-  if (logType === 'httpderror') {
-    return { logType, logFamily: 'httpd-error', supported: true, unsupportedReason: '', detectedBy, sampleLines };
-  }
-  if (logType === 'cdn') {
-    return { logType, logFamily: 'cdn-json', supported: true, unsupportedReason: '', detectedBy, sampleLines };
+function buildSignatureFromLogType(logType, detectedBy = 'filename', sampleLines = [], meta = {}) {
+  let logFamily = meta.logFamily || '';
+  if (!logFamily) {
+    if (logType === 'request') {
+      logFamily = sampleLines.some((line) => APACHE_ACCESS_PATTERN.test(String(line || '').trim()))
+        ? 'apache-access'
+        : 'aem-request';
+    } else if (logType === 'access') {
+      logFamily = sampleLines.some((line) => AEM_ACCESS_PATTERN.test(String(line || '').trim()))
+        ? 'aem-access'
+        : 'apache-access';
+    } else {
+      logFamily = getLogFamily(logType);
+    }
   }
 
-  return buildUnsupportedSignature('', sampleLines, detectedBy);
+  return {
+    logType,
+    logFamily,
+    supported: true,
+    unsupportedReason: '',
+    detectedBy,
+    sampleLines: sampleLines.slice(0, MAX_SIGNATURE_SAMPLE_LINES),
+    matchedLines: Number(meta.matchedLines || 0),
+    consideredLines: Number(meta.consideredLines || 0),
+    matchRatio: Number(meta.matchRatio || 0),
+    warning: meta.warning || '',
+    fileName: String(meta.fileName || '').split('/').pop() || String(meta.fileName || '')
+  };
 }
 
-function detectLogSignature(filePath) {
-  const filenameType = getLogTypeFromFileName(filePath);
-  if (filenameType) {
-    return Promise.resolve(buildSignatureFromLogType(filenameType, 'filename', []));
-  }
-
+/**
+ * Reads up to `maxLines` non-huge lines from a log file, transparently gunzipping.
+ * Used by content detection: the old detector looked at the first five lines of a
+ * raw stream, which on a .gz file was five lines of binary noise.
+ * @param {string} filePath
+ * @param {number} maxLines
+ * @returns {Promise<string[]>}
+ */
+function readLogSampleLines(filePath, maxLines = DETECTION_SAMPLE_LINES) {
   return new Promise((resolve) => {
-    const readStream = fs.createReadStream(filePath, { encoding: 'utf-8', highWaterMark: STREAM_HIGH_WATER_MARK });
-    let linesRead = 0;
-    const sampleLines = [];
-    let resolved = false;
+    const isGz = String(filePath || '').toLowerCase().endsWith('.gz');
+    let source;
+    try {
+      const fileStream = fs.createReadStream(filePath);
+      source = isGz ? fileStream.pipe(zlib.createGunzip()) : fileStream;
+    } catch (error) {
+      resolve([]);
+      return;
+    }
 
-    const finish = (signature) => {
-      if (resolved) return;
-      resolved = true;
-      readStream.destroy();
-      resolve(signature);
+    const rl = readline.createInterface({ input: source, crlfDelay: Infinity });
+    const lines = [];
+    let settled = false;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      try { rl.close(); } catch (error) { /* already closed */ }
+      try { source.destroy(); } catch (error) { /* already destroyed */ }
+      resolve(lines);
     };
 
-    readStream.on('data', (chunk) => {
-      const lines = chunk.split('\n');
-      for (const line of lines) {
-        const trimmed = String(line || '').trim();
-        if (!trimmed) continue;
-        if (sampleLines.length < MAX_SIGNATURE_SAMPLE_LINES) {
-          sampleLines.push(trimmed.slice(0, 240));
-        }
-        linesRead++;
-        const family = detectLogFamilyFromLine(trimmed);
-        if (family === 'aem-error') return finish({ logType: 'error', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
-        if (family === 'aem-request') return finish({ logType: 'request', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
-        if (family === 'apache-access' || family === 'aem-access') return finish({ logType: 'access', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
-        if (family === 'aem-dispatcher') return finish({ logType: 'dispatcher', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
-        if (family === 'httpd-error') return finish({ logType: 'httpderror', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
-        if (family === 'cdn-json') return finish({ logType: 'cdn', logFamily: family, supported: true, unsupportedReason: '', detectedBy: 'content', sampleLines });
-        if (linesRead >= 5) break;
-      }
-      if (linesRead >= 5) {
-        finish(buildUnsupportedSignature(filePath, sampleLines, 'content'));
-      }
+    rl.on('line', (line) => {
+      lines.push(line);
+      if (lines.length >= maxLines) finish();
     });
-
-    readStream.on('end', () => finish(buildUnsupportedSignature(filePath, sampleLines, linesRead ? 'content' : 'empty-file')));
-    readStream.on('error', () => finish(buildUnsupportedSignature(filePath, [], 'content')));
+    rl.on('close', finish);
+    rl.on('error', finish);
+    if (typeof source.on === 'function') source.on('error', finish);
   });
+}
+
+/**
+ * A line that only continues the previous record (stack frame, "Caused by:",
+ * wrapped message) must not count against a parser when scoring content: an
+ * AEM error log is mostly stack traces, and counting them made every error log
+ * look like "50% unparsable".
+ */
+function isContinuationLine(rawLine) {
+  const line = String(rawLine || '');
+  if (!line.trim()) return false;
+  return /^\s/.test(line) || /^(at\s|Caused by:|Suppressed:|\.{3} \d+ more)/.test(line.trim());
+}
+
+/**
+ * Scores each parser against a sample of the file.
+ * @param {string[]} lines
+ * @returns {{counts: Object, considered: number, aemAccess: number, apacheAccess: number}}
+ */
+function scoreLogFamilies(lines) {
+  const counts = { error: 0, request: 0, access: 0, dispatcher: 0, httpderror: 0, cdn: 0 };
+  let considered = 0;
+  let aemAccess = 0;
+  let apacheAccess = 0;
+
+  for (const rawLine of lines) {
+    const line = String(rawLine || '').trim();
+    if (!line || isContinuationLine(rawLine)) continue;
+    considered++;
+
+    if (DISPATCHER_LINE_PATTERN.test(line)) { counts.dispatcher++; continue; }
+    if (HTTPD_ERROR_PATTERN.test(line)) { counts.httpderror++; continue; }
+    if (AEM_ACCESS_PATTERN.test(line)) { counts.access++; aemAccess++; continue; }
+    if (APACHE_ACCESS_PATTERN.test(line)) { counts.access++; apacheAccess++; continue; }
+    if (REQUEST_PATTERN.test(line) || RESPONSE_PATTERN.test(line)) { counts.request++; continue; }
+    if (line.startsWith('{') && parseCDNLine(line)) { counts.cdn++; continue; }
+    if (
+      LOG_PATTERN_CLOUD.test(line) ||
+      LOG_PATTERN_SIMPLE.test(line) ||
+      LOG_PATTERN_HTTP.test(line) ||
+      LOG_PATTERN_ISO.test(line) ||
+      /^\d{2}\.\d{2}\.\d{4}/.test(line) ||
+      /^\d{4}-\d{2}-\d{2}T/.test(line)
+    ) {
+      counts.error++;
+    }
+  }
+
+  return { counts, considered, aemAccess, apacheAccess };
+}
+
+function familyFromScores(logType, scores) {
+  if (logType === 'access') {
+    return scores.aemAccess > scores.apacheAccess ? 'aem-access' : 'apache-access';
+  }
+  return getLogFamily(logType);
+}
+
+/**
+ * Detects the log type of a file.
+ *
+ * The file name is a hint, not a verdict: Cloud Manager names are canonical
+ * (`author_aemerror_…`), but Apache's own defaults (`error.log`, `access.log`)
+ * collide with AEM families, and an unrecognised alias (`httperror`) used to be
+ * routed to a parser that matched nothing while still reporting `supported:true`.
+ * Content is therefore scored over a sample, and a mismatch between the name and
+ * the content is resolved in favour of whichever parser actually matches lines.
+ *
+ * A file whose sampled lines match no parser at all is reported as unsupported
+ * with the sample, instead of silently producing an empty analysis.
+ *
+ * @param {string} filePath
+ * @returns {Promise<Object>} signature with logType/logFamily/supported/matchRatio/warning
+ */
+async function detectLogSignature(filePath) {
+  const filenameType = getLogTypeFromFileName(filePath);
+  const lines = await readLogSampleLines(filePath);
+  const scores = scoreLogFamilies(lines);
+  const sampleLines = lines
+    .map(line => String(line || '').trim())
+    .filter(Boolean)
+    .slice(0, MAX_SIGNATURE_SAMPLE_LINES)
+    .map(line => line.slice(0, 240));
+
+  const ranked = Object.entries(scores.counts)
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]));
+  const [bestType, bestMatches] = ranked[0];
+  const considered = scores.considered;
+  const matchRatio = considered > 0 ? Number((bestMatches / considered).toFixed(3)) : 0;
+  const baseMeta = { matchedLines: bestMatches, consideredLines: considered, matchRatio, fileName: filePath };
+
+  if (considered === 0) {
+    if (filenameType) {
+      return buildSignatureFromLogType(filenameType, 'filename', sampleLines, {
+        ...baseMeta,
+        warning: 'The file has no readable lines, so the type came from the file name alone.'
+      });
+    }
+    return buildUnsupportedSignature(
+      filePath,
+      sampleLines,
+      'empty-file',
+      'The file is empty or unreadable — nothing to detect.'
+    );
+  }
+
+  if (bestMatches > 0) {
+    const warning = matchRatio < DETECTION_MIN_MATCH_RATIO
+      ? `Only ${bestMatches} of ${considered} sampled lines matched the ${bestType} parser.`
+      : '';
+    return buildSignatureFromLogType(bestType, 'content', sampleLines, {
+      ...baseMeta,
+      logFamily: familyFromScores(bestType, scores),
+      warning
+    });
+  }
+
+  if (filenameType && scores.counts[filenameType] > 0) {
+    return buildSignatureFromLogType(filenameType, 'filename', sampleLines, baseMeta);
+  }
+
+  const nameHint = filenameType ? ` The file name suggests "${filenameType}", but its parser matched 0 lines.` : '';
+  return buildUnsupportedSignature(
+    filePath,
+    sampleLines,
+    'content',
+    `No supported log format matched any of the ${considered} sampled line(s).${nameHint}`
+  );
 }
 
 /**
@@ -507,6 +625,30 @@ function getFileSize(filePath) {
  * @param {string} line - Raw log line
  * @returns {Object|null} Structured access entry or null
  */
+/**
+ * Converts an access-log timing token to milliseconds.
+ * Apache's `%D` is microseconds, `%T` is seconds, custom formats often append
+ * "ms"/"us". Treating every number as milliseconds inflated microsecond timings
+ * by 1000x (a 12 ms request showed as 12,000 ms).
+ */
+function normalizeAccessDuration(value, unit) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return 0;
+  if (unit === 'us') return Math.round((numeric / 1000) * 1000) / 1000;
+  if (unit === 's') return numeric * 1000;
+  return numeric;
+}
+
+/**
+ * Splits an X-Forwarded-For chain into its hops. The left-most entry is the
+ * original client; the rest are proxies.
+ */
+function splitForwardedFor(value) {
+  const cleaned = String(value || '').replace(/^"|"$/g, '').trim();
+  if (!cleaned) return [];
+  return cleaned.split(',').map(part => part.trim()).filter(Boolean);
+}
+
 function parseAccessLine(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed) return null;
@@ -514,10 +656,10 @@ function parseAccessLine(line) {
   // Try AEM RequestLog access line format
   const aemMatch = trimmed.match(AEM_ACCESS_PATTERN);
   if (aemMatch) {
-    const [, timestamp, thread, clientIp, method, url, httpVersion, status, bytesToken, responseTimeToken] = aemMatch;
+    const [, timestamp, thread, clientIp, method, url, httpVersion, status, bytesToken, responseTimeToken, responseUnit] = aemMatch;
     const parsedTimestamp = parseRequestTimestamp(timestamp);
     const bytes = bytesToken !== '-' && !isNaN(parseInt(bytesToken, 10)) ? parseInt(bytesToken, 10) : 0;
-    const responseTime = responseTimeToken ? parseInt(responseTimeToken, 10) : 0;
+    const responseTime = normalizeAccessDuration(responseTimeToken, responseUnit);
     return {
       type: 'access',
       timestamp: parsedTimestamp ? parsedTimestamp.toISOString().slice(0, 19) : timestamp,
@@ -526,6 +668,7 @@ function parseAccessLine(line) {
       thread,
       threadId: thread,
       clientIp,
+      forwardedFor: [],
       method,
       url,
       httpVersion,
@@ -543,11 +686,12 @@ function parseAccessLine(line) {
   // Try Apache Combined / CLF format
   const apacheMatch = trimmed.match(APACHE_ACCESS_PATTERN);
   if (apacheMatch) {
-    const [, clientIp, timestamp, method, url, httpVersionRaw, status, bytesToken, referrer, userAgent, responseTimeToken] = apacheMatch;
+    const [, clientToken, timestamp, method, url, httpVersionRaw, status, bytesToken, referrer, userAgent, responseTimeToken, responseUnit] = apacheMatch;
     const parsedTimestamp = parseRequestTimestamp(timestamp);
     const httpVersion = httpVersionRaw ? (httpVersionRaw.startsWith('HTTP/') ? httpVersionRaw : `HTTP/${httpVersionRaw}`) : '';
     const bytes = bytesToken && bytesToken !== '-' && !isNaN(parseInt(bytesToken, 10)) ? parseInt(bytesToken, 10) : 0;
-    const responseTime = responseTimeToken ? parseInt(responseTimeToken, 10) : 0;
+    const responseTime = normalizeAccessDuration(responseTimeToken, responseUnit);
+    const forwardedFor = splitForwardedFor(clientToken);
     return {
       type: 'access',
       timestamp: parsedTimestamp ? parsedTimestamp.toISOString().slice(0, 19) : timestamp,
@@ -555,7 +699,8 @@ function parseAccessLine(line) {
       parsedTimestamp,
       thread: '',
       threadId: '',
-      clientIp,
+      clientIp: forwardedFor[0] || '',
+      forwardedFor: forwardedFor.length > 1 ? forwardedFor : [],
       method,
       url,
       httpVersion,
@@ -1077,10 +1222,14 @@ async function detectLogTypeAndCreateStream(filePath, options = {}) {
     return { logType: signature.logType, logFamily: signature.logFamily, stream: createLogStream(filePath, parserOptions) };
   }
 
-  const readStream = fs.createReadStream(filePath, {
-    encoding: 'utf-8',
+  const isGz = String(filePath || '').toLowerCase().endsWith('.gz');
+  const rawStream = fs.createReadStream(filePath, {
     highWaterMark: STREAM_HIGH_WATER_MARK
   });
+  // Content sniffing has to read through gzip: a .gz read as text is binary noise,
+  // which used to make detection fall off a cliff for every compressed archive.
+  const readStream = isGz ? rawStream.pipe(zlib.createGunzip()) : rawStream;
+  if (!isGz) rawStream.setEncoding('utf-8');
   const rl = readline.createInterface({ input: readStream });
   const iterator = rl[Symbol.asyncIterator]();
   const bufferedLines = [];
@@ -1160,6 +1309,8 @@ module.exports = {
   detectLogTypeAndCreateStream,
   detectLogTypeFromLine,
   detectLogFamilyFromLine,
+  readLogSampleLines,
+  scoreLogFamilies,
   getLogTypeFromFileName,
   parseDispatcherLine,
   parseDispatcherTimestamp,

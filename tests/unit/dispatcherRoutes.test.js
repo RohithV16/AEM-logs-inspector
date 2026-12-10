@@ -400,10 +400,12 @@ describe('Dispatcher & HTTPD Error Routes and Cloud Manager', () => {
       expect(labels).toContain('dispatcher / aemdispatcher');
       expect(labels).toContain('dispatcher / httpderror');
       expect(labels).toContain('dispatcher / httpdaccess');
-      expect(labels).toContain('publish / httpderror');
-      expect(labels).toContain('publish / httpdaccess');
-      expect(labels).toContain('author / httpderror');
-      expect(labels).toContain('author / httpdaccess');
+      expect(labels).toContain('publish / aemaccess');
+      expect(labels).toContain('publish / cdn');
+      expect(labels).toContain('author / aemaccess');
+      expect(labels).toContain('author / aemerror');
+      expect(labels).toContain('preview_publish / aemerror');
+      expect(labels).toContain('preview_dispatcher / httpderror');
     });
 
     test('access log routes correctly through filter and raw-events', async () => {

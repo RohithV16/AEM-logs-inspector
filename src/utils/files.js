@@ -1,6 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 const { ALLOWED_LOG_EXTENSIONS, MAX_FILE_SIZE, STREAM_THRESHOLD } = require('./constants');
+const { isArchivePath, resolveArchiveTargets } = require('./archive');
 
 /* === Input Sanitization === */
 
@@ -30,9 +31,11 @@ function validateFilePath(filePath) {
   const resolved = path.resolve(filePath);
   const ext = path.extname(filePath).toLowerCase();
 
-  // Only allow specific log file extensions to prevent arbitrary file access
-  if (!ALLOWED_LOG_EXTENSIONS.includes(ext)) {
-    throw new Error('Invalid file type. Only .log, .txt, and .gz files are allowed.');
+  // Only allow specific log file extensions to prevent arbitrary file access.
+  // .zip is accepted too: a Cloud Manager "Download Logs" bundle arrives as an
+  // archive whose entries are extracted and validated individually.
+  if (!ALLOWED_LOG_EXTENSIONS.includes(ext) && !isArchivePath(resolved)) {
+    throw new Error('Invalid file type. Only .log, .txt, .gz and .zip files are allowed.');
   }
 
   if (!fs.existsSync(resolved)) {
@@ -72,6 +75,11 @@ function isAllowedLogFile(filePath) {
   return ALLOWED_LOG_EXTENSIONS.includes(ext);
 }
 
+/** Log files plus archives — what a directory scan may collect as a target. */
+function isAllowedAnalysisFile(filePath) {
+  return isAllowedLogFile(filePath) || isArchivePath(filePath);
+}
+
 function collectLogFilesFromDirectory(directoryPath) {
   const resolved = path.resolve(directoryPath);
 
@@ -95,7 +103,7 @@ function collectLogFilesFromDirectory(directoryPath) {
         continue;
       }
       if (!entry.isFile()) continue;
-      if (!isAllowedLogFile(fullPath)) continue;
+      if (!isAllowedAnalysisFile(fullPath)) continue;
       const fileStats = fs.statSync(fullPath);
       if (fileStats.size > MAX_FILE_SIZE) {
         throw new Error(`File too large. Maximum size is 5GB: ${fullPath}`);
@@ -150,8 +158,8 @@ function resolveAnalysisTargets(input) {
       throw new Error(`Path is not a file or directory: ${trimmed}`);
     }
 
-    if (!isAllowedLogFile(resolved)) {
-      throw new Error('Invalid file type. Only .log, .txt, and .gz files are allowed.');
+    if (!isAllowedAnalysisFile(resolved)) {
+      throw new Error('Invalid file type. Only .log, .txt, .gz and .zip files are allowed.');
     }
 
     if (stats.size > MAX_FILE_SIZE) {
@@ -168,7 +176,32 @@ function resolveAnalysisTargets(input) {
     throw new Error('No valid log files found.');
   }
 
-  return files;
+  return expandArchives(files);
+}
+
+/**
+ * Replaces every archive in a target list with the log files it contains.
+ * @param {string[]} filePaths
+ * @returns {string[]}
+ */
+function expandArchives(filePaths) {
+  const expanded = [];
+  const seen = new Set();
+
+  for (const filePath of filePaths) {
+    const targets = isArchivePath(filePath) ? resolveArchiveTargets(filePath) : [filePath];
+    for (const target of targets) {
+      if (seen.has(target)) continue;
+      seen.add(target);
+      expanded.push(target);
+    }
+  }
+
+  if (!expanded.length) {
+    throw new Error('No valid log files found.');
+  }
+
+  return expanded;
 }
 
 module.exports = {
@@ -177,5 +210,7 @@ module.exports = {
   shouldUseStream,
   collectLogFilesFromDirectory,
   resolveAnalysisTargets,
-  isAllowedLogFile
+  expandArchives,
+  isAllowedLogFile,
+  isAllowedAnalysisFile
 };

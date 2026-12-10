@@ -120,9 +120,9 @@ function createEventsRouter() {
         });
       }
 
-      /* Request / Access log: filter by method, status, response time, pod */
+      /* Request / Access log: filter by method, status, response time, pod, client IP */
       if (logType === 'request' || logType === 'access') {
-        const requestFilters = { search, from, to, method, status: httpStatus, minTime: minResponseTime, maxTime: maxResponseTime, pod };
+        const requestFilters = { search, from, to, method, status: httpStatus, minTime: minResponseTime, maxTime: maxResponseTime, pod, clientIp: clientIp || ip };
         const { total, entries: events } = stream
           ? await countAndExtractRequestEntriesFromStream(stream, requestFilters, safePage, safePerPage)
           : await countAndExtractRequestEntries(targetPath, requestFilters, safePage, safePerPage);

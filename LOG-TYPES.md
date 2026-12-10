@@ -1,0 +1,148 @@
+# Log types, detection and bundles
+
+This is the implementation reference for what the analyzer accepts, how it decides
+what a file is, and what it does when the answer is "nothing I know".
+
+## 1. Supported types
+
+The single source of truth is [`src/logTypes.js`](src/logTypes.js). Every other
+layer — parser, services, routes, worker, batch, CLI, dashboard — derives from it:
+aliases, log family, filter panel, Cloud Manager option list, batch buckets.
+
+| Type id | Family | Cloud Manager names | Filter panel |
+|---|---|---|---|
+| `error` | `aem-error` | `aemerror` | `errorFilters` |
+| `request` | `aem-request` | `aemrequest` | `requestFilters` |
+| `access` | `apache-access` / `aem-access` | `aemaccess`, `httpdaccess` | `accessFilters` |
+| `dispatcher` | `aem-dispatcher` | `aemdispatcher` | `dispatcherFilters` |
+| `httpderror` | `httpd-error` | `httpderror`, `httperror` | `httpdErrorFilters` |
+| `cdn` | `cdn-json` | `cdn` | `cdnFilters` |
+
+Cloud Manager exposes these per service, per Adobe's
+`aio cloudmanager:list-available-log-options`:
+
+- `author`, `publish`, `preview_publish` → `aemerror`, `aemrequest`, `aemaccess`, `cdn`
+- `dispatcher`, `preview_dispatcher` → `aemdispatcher`, `httpderror`, `httpdaccess`
+
+`CLOUD_MANAGER_LOG_OPTIONS` in the registry holds that matrix, and the mocked
+`aio` used by the UI and tests reads from it, so a new option is one edit.
+
+## 2. File name detection
+
+`resolveLogTypeFromFileName()` lowercases the whole path and returns the first
+definition whose alias is a substring. Two consequences are deliberate:
+
+- Aliases are ordered most-specific first (`httpderror`/`httperror` before
+  `error`, `aemaccess`/`httpdaccess` before anything else containing `access`).
+  Reordering the definitions reorders detection, so the array is the priority
+  list, not an alphabetical one.
+- Apache's own defaults are matched as full names (`error.log`, `access.log`,
+  `error_log`), never as a bare `error`/`access`: a path such as
+  `/content/accessibility/error-report.log` must not be forced into a parser by
+  a directory name.
+
+## 3. Content detection (the file name is a hint, not a verdict)
+
+`detectLogSignature(filePath)` samples up to 50 lines — gunzipped when the file
+ends in `.gz` — and scores every parser:
+
+1. Lines that only continue a record (indented stack frames, `at …`,
+   `Caused by:`, `Suppressed:`, `… N more`) are excluded, because an AEM error
+   log is mostly stack trace and counting them made every error log look half
+   unparsable.
+2. Each parser is tested in specificity order: dispatcher, Apache error,
+   AEM access, Apache access, request, CDN JSON, AEM error.
+3. The highest match count wins, regardless of the file name. This is what makes
+   an Apache `error.log` parse as `httpderror` instead of silently producing an
+   empty AEM error report, and what makes `dispatcher_httperror_*.log` parse as
+   `httpderror` instead of `dispatcher` (the alias `httperror` used to fall
+   through to the `dispatcher` substring).
+4. A match ratio under `DETECTION_MIN_MATCH_RATIO` (0.6) still parses, but the
+   signature carries a `warning` that reaches the payload, the CLI and the
+   dashboard.
+5. Zero matches on a non-empty file is **unsupported**, with the reason
+   (including what the file name suggested) and the first three sample lines.
+
+The signature carries the evidence: `detectedBy`, `matchedLines`,
+`consideredLines`, `matchRatio`, `sampleLines`, `warning`. `buildAnalysisResponse`
+copies it into every payload as `detection`, so "detected but empty" is
+explainable instead of silent.
+
+## 4. Archives (Cloud Manager "Download Logs")
+
+A Cloud Manager download is a ZIP. `src/utils/archive.js` reads it with Node's
+own zlib — no `unzip` binary needed:
+
+- `listEntriesFromBuffer()` parses the end-of-central-directory record (Zip64
+  aware) and the central directory.
+- Extraction is bounded: 500 entries, 5 GB per entry, 8 GB total. Unsupported
+  compression methods are skipped, not crashed on.
+- Every entry is reduced to a basename before writing, so `../../etc/passwd`
+  cannot escape the extraction directory.
+- Only `.log`, `.txt` and `.gz` entries are extracted; nested `.gz` stays
+  compressed and is gunzipped by the parser.
+- Extractions are cached under `~/.aem-logs/extracted/<sha1(path|size|mtime)>`
+  with a `.extracted.json` marker, so re-analysing the same bundle is free.
+  `AEM_LOG_EXTRACT_DIR` overrides the root (used by tests).
+
+`analyzeResolvedLogFile('<bundle>.zip')` analyses every member and returns a
+`bundle` payload: per-file `logType`/`rows`/`warning`, `summary.byType`, merged
+`timeline` and `filterOptions`, concatenated `results` (capped at 2000 rows) and
+a `warnings` array. `resolveAnalysisTargets()` expands archives too, so the
+multi-file and batch paths accept a zip directly.
+
+## 5. Access logs
+
+`access` covers both `httpdaccess` (Apache common/combined, optional referrer,
+user-agent and timing) and `aemaccess` (AEM's `timestamp [thread] ip METHOD url
+HTTP/x status bytes time`).
+
+- Timing units are honoured: `us` → ms (`8us` = 0.008 ms), `s` → ms, `ms` or a
+  bare number → ms. Apache's `%D` (microseconds) used to be reported as
+  milliseconds, inflating every request by 1000×.
+- An X-Forwarded-For chain in the client field is split: `clientIp` is the
+  left-most hop, `forwardedFor` keeps the whole chain. A combined chain used to
+  fail the pattern entirely and drop the line.
+- The analysis (request service) reports `summary.totalBytes`,
+  `filterOptions.clientIps`, method/status distributions, latency percentiles,
+  and the access dashboard panel filters on method, status, client IP and
+  response time. Access used to fall through to the *error* filter panel.
+
+## 6. Batch and correlation
+
+`batchAnalysisService` routes each file through `ENTRY_STREAM_FACTORIES`
+(one factory per type) instead of "request/CDN, else error". Trackers keep
+per-type buckets:
+
+- `dispatcher`: `farms`, `renderers`, `filterActions`, `cacheStatuses`, `levels`
+- `httpderror`: `modules`, `errorCodes`, `clientIps`, `levels`
+- `access`: `methods`, `statuses`, `clientIps`, `urls`
+
+`summary.byType` has a bucket for every definition in the registry, so
+`byType.dispatcher.events` is no longer `undefined`. Correlation events carry
+`farm`, `renderer`, `filterAction`, `filterPath`, `module`, `errorCode`,
+`bytes`, `clientPort` and `forwardedFor`, and `getTimestampValue()` understands
+the Apache `Mon Mar 30 09:12:33.123456 2026` form (microseconds made
+`Date.parse` fail, which sorted those events at epoch 0).
+
+Before this wiring, a four-file batch of error + access + dispatcher + apache
+logs reported events only from the error log.
+
+## 7. Adding a type
+
+1. Add a definition to `LOG_TYPE_DEFINITIONS` in `src/logTypes.js` (logType,
+   logFamily, aliases, panelId, order).
+2. Add the line patterns and `parseXLine` / `createXLogStreamFromLines` in
+   `src/parser.js`, and score it in `scoreLogFamilies()`.
+3. Add an analysis service and route it in `src/services/logAnalysisService.js`.
+4. Add the stream factory to `ENTRY_STREAM_FACTORIES` and a tracker branch in
+   `batchAnalysisService` (buckets + `trackSourceEntry`).
+5. Add the payload shape in `buildAnalysisResponse`, a CLI branch in
+   `src/index.js`, and a `panelId` section in `public/index.html` plus its
+   payload builder, population branch and event renderer in `public/app.js`.
+6. Add a fixture under `tests/fixtures/` and cover it in
+   `tests/unit/logTypes.test.js`, `detectionScoring.test.js` and
+   `batchMixedTypes.test.js`.
+
+The registry exists so step 7 (updating every duplicated list by hand) is no
+longer a source of "half-wired" types.

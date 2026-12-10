@@ -91,6 +91,75 @@ function printAnalysisHeader(label) {
 }
 
 function printAnalysisPayload(payload) {
+  if (payload.warning) {
+    console.log('--- Warning ---');
+    console.log(payload.warning);
+    if (payload.detection && payload.detection.consideredLines) {
+      console.log(`Detection: ${payload.detection.matchedLines}/${payload.detection.consideredLines} sampled lines matched (${payload.detectedBy || 'content'}).`);
+    }
+    if (Array.isArray(payload.sampleLines) && payload.sampleLines.length) {
+      console.log('Sample of what was read:');
+      payload.sampleLines.forEach(line => console.log(`  ${line}`));
+    }
+    console.log('');
+  }
+
+  if (payload.logType === 'bundle') {
+    console.log('--- Bundle Summary ---');
+    console.log(`Archive:         ${payload.archive || ''}`);
+    console.log(`Files:           ${payload.summary.analyzedFiles} analysed, ${payload.summary.failedFiles} failed`);
+    console.log(`Errors:          ${payload.summary.totalErrors}`);
+    console.log(`Warnings:        ${payload.summary.totalWarnings}`);
+    console.log(`Requests:        ${payload.summary.totalRequests}`);
+    console.log('');
+
+    console.log('--- Files ---');
+    (payload.files || []).forEach((file, index) => {
+      const status = file.supported ? `${file.logType} (${file.rows} rows)` : `skipped: ${file.warning || 'unsupported'}`;
+      console.log(`${index + 1}. ${file.fileName} — ${status}`);
+    });
+    console.log('');
+
+    const byType = payload.summary.byType || {};
+    const types = Object.keys(byType).filter(type => byType[type].files > 0);
+    if (types.length) {
+      console.log('--- Detected Types ---');
+      types.forEach(type => {
+        console.log(`${type}: ${byType[type].files} file(s), ${byType[type].rows} row(s)`);
+      });
+      console.log('');
+    }
+
+    (payload.warnings || []).forEach(warning => console.log(`Warning: ${warning}`));
+    if ((payload.warnings || []).length) console.log('');
+    return;
+  }
+
+  if (payload.logType === 'access') {
+    console.log('--- Summary ---');
+    console.log(`Total Requests:    ${payload.summary.totalRequests}`);
+    console.log(`Avg Response Time: ${payload.summary.avgResponseTime} ms`);
+    console.log(`P95 Response Time: ${payload.summary.p95ResponseTime} ms`);
+    console.log(`Slow Requests:     ${payload.summary.slowRequests}`);
+
+    const statuses = Object.entries(payload.statuses || {})
+      .sort((a, b) => Number(b[1]) - Number(a[1]))
+      .slice(0, 10);
+    if (statuses.length) {
+      console.log('\n--- Top Status Codes ---');
+      statuses.forEach(([status, count], index) => {
+        console.log(`${index + 1}. [${count}x] ${status}`);
+      });
+    }
+
+    console.log('\n--- Top Requested URLs ---');
+    (payload.results || []).slice(0, 10).forEach((entry, index) => {
+      console.log(`${index + 1}. [${entry.count}x] ${entry.url}`);
+    });
+    console.log('');
+    return;
+  }
+
   if (payload.logType === 'request') {
     console.log('--- Summary ---');
     console.log(`Total Requests:    ${payload.summary.totalRequests}`);

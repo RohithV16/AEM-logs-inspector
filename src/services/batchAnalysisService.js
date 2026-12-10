@@ -1,5 +1,14 @@
 const path = require('path');
-const { detectLogType, createLogStream, createRequestLogStream, createCDNLogStream } = require('../parser');
+const {
+  detectLogType,
+  createLogStream,
+  createRequestLogStream,
+  createAccessLogStream,
+  createCDNLogStream,
+  createDispatcherLogStream,
+  createHttpdErrorLogStream
+} = require('../parser');
+const { listLogTypes } = require('../logTypes');
 const { resolveAnalysisTargets } = require('../utils/files');
 const { buildAdvancedMatcher } = require('./searchBuilder');
 const { buildCorrelationData, normalizeCorrelationEvent, getTimestampValue, buildFilterOptionsFromStats } = require('./correlationService');
@@ -23,9 +32,20 @@ function cleanLoggerName(logger) {
   return String(logger).replace(/^(?:sling-default-\d+-|qtp\d+-\d+-|oak-repository-executor-\d+-|\[[^\]]+\]\s+)/, '');
 }
 
+/* One stream factory per supported type. Keeping this map in step with the rest of
+   the pipeline is what the registry is for: before, any type other than request or
+   CDN silently fell through to the AEM error parser and contributed zero events. */
+const ENTRY_STREAM_FACTORIES = {
+  request: createRequestLogStream,
+  access: createAccessLogStream,
+  cdn: createCDNLogStream,
+  dispatcher: createDispatcherLogStream,
+  httpderror: createHttpdErrorLogStream
+};
+
 function createEntryStream(filePath, logType) {
-  if (logType === 'request') return createRequestLogStream(filePath);
-  if (logType === 'cdn') return createCDNLogStream(filePath);
+  const factory = ENTRY_STREAM_FACTORIES[logType];
+  if (factory) return factory(filePath);
   return createLogStream(filePath, { levels: 'all' });
 }
 
@@ -50,6 +70,16 @@ function createSourceTracker(filePath, logType) {
     countries: {},
     pops: {},
     hosts: {},
+    // Dispatcher / Apache fields. Tracked per source so a mixed batch can report
+    // "which farm blocked what" instead of forcing every type through the error
+    // aggregator.
+    farms: {},
+    renderers: {},
+    filterActions: {},
+    modules: {},
+    errorCodes: {},
+    clientIps: {},
+    levels: {},
     loggers: {},
     threads: {},
     packages: {},
@@ -192,14 +222,133 @@ function trackCDNEntry(tracker, entry) {
   }
 }
 
+function trackAccessEntry(tracker, entry) {
+  tracker.totalRequests++;
+
+  if (entry.method) {
+    tracker.methods[entry.method] = (tracker.methods[entry.method] || 0) + 1;
+  }
+  if (entry.status) {
+    tracker.statuses[entry.status] = (tracker.statuses[entry.status] || 0) + 1;
+  }
+  if (entry.clientIp) {
+    tracker.clientIps[entry.clientIp] = (tracker.clientIps[entry.clientIp] || 0) + 1;
+  }
+  if (entry.url) {
+    const urlKey = entry.url.split('?')[0];
+    tracker.urls[urlKey] = (tracker.urls[urlKey] || 0) + 1;
+  }
+
+  if (entry.timestamp) {
+    const hour = entry.timestamp.substring(0, 13);
+    incrementTimelineBucket(tracker.timeline, hour, {
+      requests: 1,
+      errors: entry.status >= 400 ? 1 : 0,
+      slow: entry.responseTime > 1000 ? 1 : 0
+    });
+  }
+}
+
+function trackDispatcherEntry(tracker, entry) {
+  const level = String(entry.level || '').toUpperCase();
+  if (level === 'ERROR') tracker.totalErrors++;
+  if (level === 'WARN') tracker.totalWarnings++;
+  if (level) tracker.levels[level] = (tracker.levels[level] || 0) + 1;
+
+  if (entry.farm) {
+    tracker.farms[entry.farm] = (tracker.farms[entry.farm] || 0) + 1;
+  }
+  if (entry.renderer) {
+    tracker.renderers[entry.renderer] = (tracker.renderers[entry.renderer] || 0) + 1;
+  }
+  if (entry.filterAction || entry.action) {
+    const action = String(entry.filterAction || entry.action).toUpperCase();
+    tracker.filterActions[action] = (tracker.filterActions[action] || 0) + 1;
+  }
+  if (entry.cache) {
+    tracker.cacheStatuses[entry.cache] = (tracker.cacheStatuses[entry.cache] || 0) + 1;
+  }
+  if (entry.url) {
+    tracker.urls[entry.url] = (tracker.urls[entry.url] || 0) + 1;
+  }
+
+  if (entry.timestamp) {
+    const hour = entry.timestamp.substring(0, 13);
+    incrementTimelineBucket(tracker.timeline, hour, {
+      total: 1,
+      requests: entry.url ? 1 : 0,
+      ERROR: level === 'ERROR' ? 1 : 0,
+      WARN: level === 'WARN' ? 1 : 0
+    });
+  }
+}
+
+function trackHttpdErrorEntry(tracker, entry) {
+  const level = String(entry.level || '').toLowerCase();
+  const isError = ['emerg', 'alert', 'crit', 'error'].includes(level);
+  const isWarn = level === 'warn';
+  if (isError) tracker.totalErrors++;
+  if (isWarn) tracker.totalWarnings++;
+  if (level) tracker.levels[level] = (tracker.levels[level] || 0) + 1;
+
+  if (entry.module) {
+    tracker.modules[entry.module] = (tracker.modules[entry.module] || 0) + 1;
+  }
+  if (entry.errorCode) {
+    tracker.errorCodes[entry.errorCode] = (tracker.errorCodes[entry.errorCode] || 0) + 1;
+  }
+  if (entry.clientIp) {
+    tracker.clientIps[entry.clientIp] = (tracker.clientIps[entry.clientIp] || 0) + 1;
+  }
+
+  if ((isError || isWarn) && entry.message) {
+    const normalized = normalizeMessage(entry.message);
+    const key = `${isError ? 'ERROR' : 'WARN'}:${normalized}`;
+    if (!tracker.groupedErrors[key]) {
+      tracker.groupedErrors[key] = {
+        level: isError ? 'ERROR' : 'WARN',
+        message: normalized,
+        count: 0,
+        firstOccurrence: entry.timestamp,
+        category: categorizeError(entry.message, entry.module || '')
+      };
+    }
+    tracker.groupedErrors[key].count++;
+  }
+
+  if (entry.timestamp) {
+    const hour = entry.timestamp.substring(0, 13);
+    incrementTimelineBucket(tracker.timeline, hour, {
+      total: 1,
+      ERROR: isError ? 1 : 0,
+      WARN: isWarn ? 1 : 0
+    });
+  }
+}
+
 function trackSourceEntry(tracker, entry) {
   if (tracker.logType === 'request') {
     trackRequestEntry(tracker, entry);
     return;
   }
 
+  if (tracker.logType === 'access') {
+    trackAccessEntry(tracker, entry);
+    return;
+  }
+
   if (tracker.logType === 'cdn') {
     trackCDNEntry(tracker, entry);
+    return;
+  }
+
+  if (tracker.logType === 'dispatcher') {
+    trackDispatcherEntry(tracker, entry);
+    return;
+  }
+
+  if (tracker.logType === 'httpderror') {
+    trackHttpdErrorEntry(tracker, entry);
     return;
   }
 
@@ -713,11 +862,10 @@ async function analyzeBatch(input, filters = {}, onProgress) {
   }
 
   const sources = contexts.map(context => createSourceSummary(context.tracker));
-  const byType = {
-    error: { files: 0, events: 0 },
-    request: { files: 0, events: 0 },
-    cdn: { files: 0, events: 0 }
-  };
+  const byType = listLogTypes().reduce((acc, logType) => {
+    acc[logType] = { files: 0, events: 0 };
+    return acc;
+  }, {});
   const uniqueErrors = new Set();
   const uniqueWarnings = new Set();
 
@@ -767,18 +915,32 @@ async function analyzeBatch(input, filters = {}, onProgress) {
 
   const aggregatedStats = contexts.reduce((acc, context) => {
     const tracker = context.tracker;
-    if (tracker.logType === 'request' || tracker.logType === 'cdn') {
+    if (tracker.logType === 'request' || tracker.logType === 'access' || tracker.logType === 'cdn') {
       Object.keys(tracker.methods || {}).forEach(m => acc.methods[m] = (acc.methods[m] || 0) + tracker.methods[m]);
       Object.keys(tracker.statuses || {}).forEach(s => acc.statuses[s] = (acc.statuses[s] || 0) + tracker.statuses[s]);
     }
-    if (tracker.logType === 'request') {
+    if (tracker.logType === 'request' || tracker.logType === 'access') {
       Object.keys(tracker.pods || {}).forEach(p => acc.pods[p] = (acc.pods[p] || 0) + tracker.pods[p]);
+      Object.keys(tracker.clientIps || {}).forEach(ip => acc.clientIps[ip] = (acc.clientIps[ip] || 0) + tracker.clientIps[ip]);
     }
     if (tracker.logType === 'cdn') {
       Object.keys(tracker.cacheStatuses || {}).forEach(c => acc.cacheStatuses[c] = (acc.cacheStatuses[c] || 0) + tracker.cacheStatuses[c]);
       Object.keys(tracker.countries || {}).forEach(c => acc.countries[c] = (acc.countries[c] || 0) + tracker.countries[c]);
       Object.keys(tracker.pops || {}).forEach(p => acc.pops[p] = (acc.pops[p] || 0) + tracker.pops[p]);
       Object.keys(tracker.hosts || {}).forEach(h => acc.hosts[h] = (acc.hosts[h] || 0) + tracker.hosts[h]);
+    }
+    if (tracker.logType === 'dispatcher') {
+      Object.keys(tracker.levels || {}).forEach(l => acc.levels[l] = (acc.levels[l] || 0) + tracker.levels[l]);
+      Object.keys(tracker.farms || {}).forEach(f => acc.farms[f] = (acc.farms[f] || 0) + tracker.farms[f]);
+      Object.keys(tracker.renderers || {}).forEach(r => acc.renderers[r] = (acc.renderers[r] || 0) + tracker.renderers[r]);
+      Object.keys(tracker.filterActions || {}).forEach(a => acc.filterActions[a] = (acc.filterActions[a] || 0) + tracker.filterActions[a]);
+      Object.keys(tracker.cacheStatuses || {}).forEach(c => acc.cacheStatuses[c] = (acc.cacheStatuses[c] || 0) + tracker.cacheStatuses[c]);
+    }
+    if (tracker.logType === 'httpderror') {
+      Object.keys(tracker.levels || {}).forEach(l => acc.levels[l] = (acc.levels[l] || 0) + tracker.levels[l]);
+      Object.keys(tracker.modules || {}).forEach(m => acc.modules[m] = (acc.modules[m] || 0) + tracker.modules[m]);
+      Object.keys(tracker.errorCodes || {}).forEach(c => acc.errorCodes[c] = (acc.errorCodes[c] || 0) + tracker.errorCodes[c]);
+      Object.keys(tracker.clientIps || {}).forEach(ip => acc.clientIps[ip] = (acc.clientIps[ip] || 0) + tracker.clientIps[ip]);
     }
     if (tracker.logType === 'error') {
       Object.keys(tracker.loggers || {}).forEach(l => acc.loggers[l] = (acc.loggers[l] || 0) + tracker.loggers[l]);
@@ -788,7 +950,11 @@ async function analyzeBatch(input, filters = {}, onProgress) {
       Object.keys(tracker.exceptions || {}).forEach(e => acc.exceptions[e] = (acc.exceptions[e] || 0) + tracker.exceptions[e]);
     }
     return acc;
-  }, { methods: {}, statuses: {}, pods: {}, cacheStatuses: {}, countries: {}, pops: {}, hosts: {}, loggers: {}, threads: {}, packages: {}, exceptions: {} });
+  }, {
+    methods: {}, statuses: {}, pods: {}, cacheStatuses: {}, countries: {}, pops: {}, hosts: {},
+    loggers: {}, threads: {}, packages: {}, exceptions: {},
+    farms: {}, renderers: {}, filterActions: {}, modules: {}, errorCodes: {}, clientIps: {}, levels: {}
+  });
 
   const filterOptions = buildFilterOptionsFromStats(aggregatedStats, batchLogType);
 

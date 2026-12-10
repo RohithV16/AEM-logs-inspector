@@ -280,9 +280,25 @@ node src/index.js cloudmanager analyze \
 - Dispatcher
 
 ### Supported Log Types
-- Error logs
-- Request logs
-- Access logs
+
+| Log type | Cloud Manager names | Notes |
+|---|---|---|
+| AEM error | `aemerror` | Java error log with stack traces |
+| AEM request | `aemrequest` | `->` / `<-` request-response pairs |
+| Access | `aemaccess`, `httpdaccess` | Apache combined/CLF and AEM access; X-Forwarded-For and `us`/`ms`/`s` timings |
+| Dispatcher | `aemdispatcher` | Filter rules, cache status, farms, renderers |
+| Apache HTTPD error | `httpderror`, `httperror` | Module, AH error codes, client IPs |
+| CDN | `cdn` | JSON lines |
+
+Detection reads the file name as a hint and scores the content (50-line sample,
+gzip-aware), so a generic `error.log` is parsed as the Apache error log it is,
+and a file nothing matches is reported as unsupported with its sample lines
+instead of producing an empty report.
+
+Cloud Manager ZIP downloads are supported directly: `node src/index.js analyze
+bundle.zip` analyses every member and prints a per-file summary. See
+[LOG-TYPES.md](LOG-TYPES.md) for the registry, detection rules and the
+bundle payload.
 
 ### Cache Management
 - Logs are cached in `~/.aem-logs/`

@@ -1,0 +1,54 @@
+const fs = require('fs');
+const path = require('path');
+const { parseAccessLine } = require('../../src/parser');
+const { buildRequestFilter, analyzeRequestLog } = require('../../src/services/requestLogService');
+
+const FIXTURES = path.join(__dirname, '..', 'fixtures');
+
+describe('access log precision', () => {
+  test('microsecond timings are converted to milliseconds', () => {
+    const entry = parseAccessLine('10.0.0.6 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512 "-" "curl" 8us');
+    expect(entry.responseTime).toBeCloseTo(0.008, 3);
+  });
+
+  test('millisecond and second suffixes are honoured', () => {
+    expect(parseAccessLine('10.0.0.6 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512 "-" "curl" 15ms').responseTime).toBe(15);
+    expect(parseAccessLine('10.0.0.6 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512 "-" "curl" 2s').responseTime).toBe(2000);
+  });
+
+  test('a bare number stays milliseconds (CLF custom format)', () => {
+    expect(parseAccessLine('10.0.0.6 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512').responseTime).toBe(0);
+    expect(parseAccessLine('10.0.0.6 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512 "-" "curl" 42').responseTime).toBe(42);
+  });
+
+  test('X-Forwarded-For chains keep the left-most client and the hops', () => {
+    const entry = parseAccessLine('10.0.0.6, 172.16.0.9, 172.16.0.10 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512');
+    expect(entry.clientIp).toBe('10.0.0.6');
+    expect(entry.forwardedFor).toEqual(['10.0.0.6', '172.16.0.9', '172.16.0.10']);
+  });
+
+  test('a single client has no forwarded chain', () => {
+    const entry = parseAccessLine('10.0.0.6 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512');
+    expect(entry.clientIp).toBe('10.0.0.6');
+    expect(entry.forwardedFor).toEqual([]);
+  });
+
+  test('client IP filtering works on access entries', () => {
+    const entry = parseAccessLine('10.0.0.7 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512');
+    expect(buildRequestFilter({ clientIp: '10.0.0.7' })(entry)).toBe(true);
+    expect(buildRequestFilter({ clientIp: '10.0.0.8' })(entry)).toBe(false);
+  });
+
+  test('AEM access log analysis exposes client IPs and byte totals', async () => {
+    const result = await analyzeRequestLog(path.join(FIXTURES, 'author_aemaccess.log'));
+    expect(result.summary.totalRequests).toBe(2);
+    expect(result.summary.totalBytes).toBe(4449);
+    expect(result.filterOptions.clientIps).toEqual(['10.0.0.7', '10.0.0.8']);
+  });
+
+  test('httpd access log with XFF is analysed, not skipped', async () => {
+    const result = await analyzeRequestLog(path.join(FIXTURES, 'publish_httpdaccess.log'));
+    expect(result.summary.totalRequests).toBe(2);
+    expect(result.filterOptions.clientIps).toEqual(['10.0.0.5', '10.0.0.6']);
+  });
+});

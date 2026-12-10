@@ -56,9 +56,11 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
   const statuses = {};
   const pods = {};
   const urls = {};
+  const clientIps = {};
   const responseTimes = [];
   let totalRequests = 0;
   let totalResponseTime = 0;
+  let totalBytes = 0;
   let slowRequests = 0;
   const timeline = {};
 
@@ -79,6 +81,15 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
 
     if (entry.pod) {
       pods[entry.pod] = (pods[entry.pod] || 0) + 1;
+    }
+
+    // Access logs carry the client IP and the response size; both are only
+    // available there, so they are counted when present.
+    if (entry.clientIp) {
+      clientIps[entry.clientIp] = (clientIps[entry.clientIp] || 0) + 1;
+    }
+    if (Number(entry.bytes || 0) > 0) {
+      totalBytes += Number(entry.bytes);
     }
 
     /* Strip query strings to group requests by endpoint.
@@ -117,6 +128,7 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
       totalRequests,
       avgResponseTime,
       slowRequests,
+      totalBytes,
       p50ResponseTime: p50,
       p95ResponseTime: p95,
       p99ResponseTime: p99
@@ -124,7 +136,8 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
     filterOptions: {
       methods: Object.keys(methods).sort(),
       statuses: Object.keys(statuses).map(s => parseInt(s)).sort((a, b) => a - b),
-      pods: Object.keys(pods).sort()
+      pods: Object.keys(pods).sort(),
+      clientIps: Object.keys(clientIps).sort()
     },
     results: Object.entries(urls).map(([url, count]) => ({ url, count })).sort((a, b) => b.count - a.count),
     methods,
@@ -162,7 +175,7 @@ async function analyzeRequestLog(filePath, onProgress, options = {}) {
  * @returns {function} Filter function that returns true for matching entries
  */
 function buildRequestFilter(filters = {}) {
-  const { method, status, pod, minTime, maxTime, search } = filters;
+  const { method, status, pod, minTime, maxTime, search, clientIp } = filters;
   const targetStatus = status ? Number(status) : null;
   const targetMinTime = minTime ? Number(minTime) : null;
   const targetMaxTime = maxTime ? Number(maxTime) : null;
@@ -202,6 +215,9 @@ function buildRequestFilter(filters = {}) {
     }
     if (pod && entry.pod !== pod) {
       if (process.env.DEBUG_FILTERS) console.log('Mismatch: pod', entry.pod, '!==', pod);
+      return false;
+    }
+    if (clientIp && entry.clientIp !== clientIp) {
       return false;
     }
     if (targetMinTime && Number(entry.responseTime || 0) < targetMinTime) {

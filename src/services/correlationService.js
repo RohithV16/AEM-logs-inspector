@@ -19,6 +19,17 @@ function getTimestampValue(timestamp) {
     parsed = new Date(`${yyyy}-${months[mon]}-${dd}T${hh}:${min}:${sec}${tz.slice(0, 3)}:${tz.slice(3)}`);
   }
 
+  // Dispatcher / Apache error timestamps: "Sun Mar 29 00:00:00 2026" and the
+  // microsecond variant "[Mon Mar 30 09:12:33.123456 2026]", which Date.parse
+  // rejects. Without this the merged batch sorted those events at epoch 0.
+  const apacheMatch = !parsed && timestamp.match(/^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?\s+(\d{4})$/);
+  if (apacheMatch) {
+    const [, mon, dd, hh, min, sec, frac, yyyy] = apacheMatch;
+    const months = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06', Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
+    const ms = frac ? `.${String(frac).slice(0, 3).padEnd(3, '0')}` : '';
+    parsed = new Date(`${yyyy}-${months[mon]}-${dd.padStart(2, '0')}T${hh}:${min}:${sec}${ms}Z`);
+  }
+
   const value = (parsed || new Date(timestamp)).getTime();
   return Number.isNaN(value) ? 0 : value;
 }
@@ -31,7 +42,7 @@ function getHourBucket(timestamp) {
 function getSeverityForEntry(entry, logType) {
   if (entry.severity) return entry.severity;
 
-  if (logType === 'request' || logType === 'cdn') {
+  if (logType === 'request' || logType === 'access' || logType === 'cdn') {
     const status = Number(entry.status || 0);
     if (status >= 500) return '5XX';
     if (status >= 400) return '4XX';
@@ -39,12 +50,22 @@ function getSeverityForEntry(entry, logType) {
     return '2XX';
   }
 
+  if (logType === 'httpderror') {
+    const level = String(entry.level || '').toLowerCase();
+    if (['emerg', 'alert', 'crit', 'error'].includes(level)) return 'ERROR';
+    if (level === 'warn') return 'WARN';
+    return String(entry.level || 'INFO').toUpperCase();
+  }
+
   return entry.level || 'INFO';
 }
 
 function getTitleForEntry(entry, logType) {
-  if (logType === 'request' || logType === 'cdn') {
+  if (logType === 'request' || logType === 'access' || logType === 'cdn') {
     return entry.url || entry.message || '';
+  }
+  if (logType === 'dispatcher') {
+    return entry.filterPath || entry.url || entry.message || '';
   }
   return entry.message || '';
 }
@@ -92,7 +113,19 @@ function normalizeCorrelationEvent(entry, meta = {}) {
     sample: entry.sample || '',
     ddos: entry.ddos || false,
     message: entry.message || '',
-    stackTrace: entry.stackTrace || ''
+    stackTrace: entry.stackTrace || '',
+    // Dispatcher and Apache fields, so a mixed batch can group on them.
+    level: entry.level || '',
+    action: entry.action || '',
+    filterAction: entry.filterAction || '',
+    filterPath: entry.filterPath || '',
+    farm: entry.farm || '',
+    renderer: entry.renderer || '',
+    module: entry.module || '',
+    errorCode: entry.errorCode || '',
+    bytes: entry.bytes || null,
+    clientPort: entry.clientPort || null,
+    forwardedFor: entry.forwardedFor || []
   };
 }
 
@@ -237,11 +270,21 @@ function buildCorrelationData(events) {
 }
 
 function buildFilterOptionsFromStats(stats, batchLogType) {
+  const requestOptions = () => ({
+    methods: Object.keys(stats.methods || {}).sort(),
+    statuses: Object.keys(stats.statuses || {}).map(Number).sort((a, b) => a - b),
+    pods: Object.keys(stats.pods || {}).sort()
+  });
+
   if (batchLogType === 'request') {
+    return requestOptions();
+  }
+
+  if (batchLogType === 'access') {
     return {
       methods: Object.keys(stats.methods || {}).sort(),
       statuses: Object.keys(stats.statuses || {}).map(Number).sort((a, b) => a - b),
-      pods: Object.keys(stats.pods || {}).sort()
+      clientIps: Object.keys(stats.clientIps || {}).sort()
     };
   }
 
@@ -256,12 +299,32 @@ function buildFilterOptionsFromStats(stats, batchLogType) {
     };
   }
 
+  if (batchLogType === 'dispatcher') {
+    return {
+      levels: Object.keys(stats.levels || {}).sort(),
+      filterActions: Object.keys(stats.filterActions || {}).sort(),
+      farms: Object.keys(stats.farms || {}).sort(),
+      renderers: Object.keys(stats.renderers || {}).sort(),
+      cacheStatuses: Object.keys(stats.cacheStatuses || {}).sort()
+    };
+  }
+
+  if (batchLogType === 'httpderror') {
+    return {
+      levels: Object.keys(stats.levels || {}).sort(),
+      modules: Object.keys(stats.modules || {}).sort(),
+      errorCodes: Object.keys(stats.errorCodes || {}).sort(),
+      clientIps: Object.keys(stats.clientIps || {}).sort()
+    };
+  }
+
   if (batchLogType === 'mixed') {
     return {
-      request: {
+      request: requestOptions(),
+      access: {
         methods: Object.keys(stats.methods || {}).sort(),
         statuses: Object.keys(stats.statuses || {}).map(Number).sort((a, b) => a - b),
-        pods: Object.keys(stats.pods || {}).sort()
+        clientIps: Object.keys(stats.clientIps || {}).sort()
       },
       cdn: {
         methods: Object.keys(stats.methods || {}).sort(),
@@ -270,6 +333,17 @@ function buildFilterOptionsFromStats(stats, batchLogType) {
         countries: Object.keys(stats.countries || {}).sort(),
         pops: Object.keys(stats.pops || {}).sort(),
         hosts: Object.keys(stats.hosts || {}).sort()
+      },
+      dispatcher: {
+        filterActions: Object.keys(stats.filterActions || {}).sort(),
+        farms: Object.keys(stats.farms || {}).sort(),
+        renderers: Object.keys(stats.renderers || {}).sort(),
+        cacheStatuses: Object.keys(stats.cacheStatuses || {}).sort()
+      },
+      httpderror: {
+        modules: Object.keys(stats.modules || {}).sort(),
+        errorCodes: Object.keys(stats.errorCodes || {}).sort(),
+        clientIps: Object.keys(stats.clientIps || {}).sort()
       }
     };
   }
