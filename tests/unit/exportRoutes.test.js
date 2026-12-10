@@ -71,4 +71,32 @@ describe('POST /api/export for batch analysis', () => {
     expect(rows.map((row) => row.url)).toEqual(['/content/slow.html']);
     expect(rows.every((row) => row.responseTime >= 1000)).toBe(true);
   });
+
+  test('honours hourOfDay nested in filters, like the batch table and raw-events routes', async () => {
+    /* Both access lines above fall in hour 07. A second hour in the same file
+       makes the filter observable: reading body.hourOfDay only meant the export
+       ignored the filters object the dashboard/table send and returned both
+       hours while /api/raw-events/batch returned one. */
+    const earlyPath = path.join(tempDir, 'access-early.log');
+    fs.writeFileSync(earlyPath, [
+      '192.168.1.9 - - [24/May/2026:02:05:00 +0000] "GET /content/early.html HTTP/1.1" 200 10 "-" "curl/8.0" 20ms'
+    ].join('\n'), 'utf8');
+
+    const nested = await post('/api/export/json', {
+      mode: 'batch',
+      input: [fastLogPath, earlyPath],
+      filters: { hourOfDay: '07' }
+    });
+    const topLevel = await post('/api/export/json', {
+      mode: 'batch',
+      input: [fastLogPath, earlyPath],
+      hourOfDay: '07'
+    });
+
+    expect(nested.status).toBe(200);
+    const nestedRows = JSON.parse(nested.text);
+    const topLevelRows = JSON.parse(topLevel.text);
+    expect(nestedRows.map((row) => row.hour)).toEqual(['2026-05-24 07']);
+    expect(nestedRows).toEqual(topLevelRows);
+  });
 });

@@ -33,7 +33,11 @@ function createExportRouter() {
         endDate: filters.endDate || body.endDate,
         from: filters.from || body.from,
         to: filters.to || body.to,
-        hourOfDay: body.hourOfDay,
+        /* Every other key is read from `filters` first. `hourOfDay` was read only
+           from the top level, so the same filter object the batch table and
+           /api/raw-events/batch honour exported the whole file instead of the
+           selected hour. `pick` keeps hour 0 instead of treating it as absent. */
+        hourOfDay: pick(filters.hourOfDay, body.hourOfDay),
         sourceFile: filters.sourceFile || body.sourceFile,
         logType: filters.logType || body.logType,
         method: filters.method || body.method,
