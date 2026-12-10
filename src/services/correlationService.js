@@ -121,8 +121,13 @@ function getTitleForEntry(entry, logType) {
 
 function normalizeCorrelationEvent(entry, meta = {}) {
   const logType = meta.logType || entry.logType || 'error';
-  const sourceFile = meta.sourceFile || entry.sourceFile || '';
-  const sourceName = path.basename(sourceFile || entry.sourceFile || '');
+  // The batch pipeline hands over the path it is streaming from as `filePath`;
+  // before this, only meta.sourceFile was read, so every event in a batch came
+  // out with an empty sourceFile/sourceName: totalSources was 0, incidents had
+  // no sources, the merged event list showed a blank source column and any
+  // sourceFile filter dropped every row.
+  const sourceFile = meta.sourceFile || meta.filePath || entry.sourceFile || '';
+  const sourceName = path.basename(sourceFile);
   const timestamp = entry.timestamp || '';
   const severity = getSeverityForEntry(entry, logType);
   const title = getTitleForEntry(entry, logType);
