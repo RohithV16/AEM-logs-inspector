@@ -47,9 +47,22 @@ describe('content-scored detection', () => {
     const signature = await detectLogSignature(fixture('cdn_tsv.log'));
     expect(signature.supported).toBe(false);
     expect(signature.logType).toBe('unknown');
-    expect(signature.unsupportedReason).toMatch(/No supported log format matched/);
+    expect(signature.unsupportedReason).toMatch(/Unknown log format/);
     expect(signature.unsupportedReason).toMatch(/cdn/);
     expect(signature.sampleLines.length).toBeGreaterThan(0);
+  });
+
+  test('a file that only accidentally looks like a log stays unsupported', async () => {
+    const weak = path.join(tempDir, 'malformed-notes.log');
+    fs.writeFileSync(weak, [
+      'some text',
+      '29.03.2026 14:30:15.123 [qtp-1] *ERROR* [com.example.Logger] only one real line',
+      'and some more text'
+    ].join('\n'));
+
+    const signature = await detectLogSignature(weak);
+    expect(signature.supported).toBe(false);
+    expect(signature.unsupportedReason).toMatch(/Unknown log format/);
   });
 
   test('plain prose is unsupported rather than silently parsed as errors', async () => {

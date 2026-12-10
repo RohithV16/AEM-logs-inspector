@@ -90,6 +90,6 @@ describe('Cloud Manager bundle analysis', () => {
     expect(payload.summary.totalFiles).toBe(1);
     expect(payload.summary.failedFiles).toBe(1);
     expect(payload.emptyResult).toBe(true);
-    expect(payload.warnings.join(' ')).toMatch(/No supported log format matched|no line produced an analysable row/i);
+    expect(payload.warnings.join(' ')).toMatch(/Unknown log format|no line produced an analysable row/i);
   });
 });

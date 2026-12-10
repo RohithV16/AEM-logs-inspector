@@ -461,11 +461,11 @@ async function detectLogSignature(filePath) {
       filePath,
       sampleLines,
       'empty-file',
-      'The file is empty or unreadable — nothing to detect.'
+      'Unknown log format: the file is empty or unreadable — nothing to detect.'
     );
   }
 
-  if (bestMatches > 0) {
+  if (bestMatches > 0 && (matchRatio >= DETECTION_MIN_MATCH_RATIO || filenameType === bestType)) {
     const warning = matchRatio < DETECTION_MIN_MATCH_RATIO
       ? `Only ${bestMatches} of ${considered} sampled lines matched the ${bestType} parser.`
       : '';
@@ -477,7 +477,21 @@ async function detectLogSignature(filePath) {
   }
 
   if (filenameType && scores.counts[filenameType] > 0) {
-    return buildSignatureFromLogType(filenameType, 'filename', sampleLines, baseMeta);
+    // A canonical Cloud Manager name outranks weak content, but the mismatch is
+    // still reported: the dashboard shows the warning instead of an empty page.
+    return buildSignatureFromLogType(filenameType, 'filename', sampleLines, {
+      ...baseMeta,
+      warning: `The file name suggests "${filenameType}" but only ${scores.counts[filenameType]} of ${considered} sampled lines matched that parser.`
+    });
+  }
+
+  if (bestMatches > 0) {
+    return buildUnsupportedSignature(
+      filePath,
+      sampleLines,
+      'content',
+      `Unknown log format: only ${bestMatches} of ${considered} sampled lines matched the ${bestType} parser.`
+    );
   }
 
   const nameHint = filenameType ? ` The file name suggests "${filenameType}", but its parser matched 0 lines.` : '';
@@ -485,7 +499,7 @@ async function detectLogSignature(filePath) {
     filePath,
     sampleLines,
     'content',
-    `No supported log format matched any of the ${considered} sampled line(s).${nameHint}`
+    `Unknown log format: no supported parser matched any of the ${considered} sampled line(s).${nameHint}`
   );
 }
 
