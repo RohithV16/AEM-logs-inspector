@@ -4,6 +4,7 @@ const { resolveAnalysisTargets } = require('../utils/files');
 const { buildFilterOptionsFromStats, buildCorrelationData } = require('./correlationService');
 const { extractExceptionNames } = require('./errorLogService');
 const { normalizeMessage } = require('../grouper');
+const { parseTimestampAsUtc } = require('../utils/dates');
 const { categorizeError } = require('../categorizer');
 const {
   analyzeBatch,
@@ -19,6 +20,35 @@ function summarizeSourceTypes(sources = []) {
     acc[type] = (acc[type] || 0) + 1;
     return acc;
   }, {});
+}
+
+/* A date bound that is present but unparseable used to be dropped by every
+   batch matcher (parseTimestampAsUtc -> null -> "no bound"), so the whole
+   bundle came back with success:true and a typo in `from` looked like a wide
+   result set. /api/filter and /api/raw-events already fail loudly; the batch
+   and export routes read the same filter vocabulary and must do the same
+   (LOG-TYPES.md: "A bound that cannot be parsed is reported, not silently
+   ignored"). Bounds arrive either at the top level or inside `filters`. */
+function assertParsableDateBounds(body = {}) {
+  const own = body.filters || {};
+  const bounds = [
+    [body.from, 'from date'],
+    [body.to, 'to date'],
+    [body.startDate, 'start date'],
+    [body.endDate, 'end date'],
+    [own.from, 'from date'],
+    [own.to, 'to date'],
+    [own.startDate, 'start date'],
+    [own.endDate, 'end date']
+  ];
+
+  for (const [value, label] of bounds) {
+    if (value === undefined || value === null) continue;
+    if (String(value).trim() === '') continue;
+    if (!parseTimestampAsUtc(value)) {
+      throw new Error(`Invalid ${label}`);
+    }
+  }
 }
 
 function inferBatchLogType(sources = []) {
@@ -225,6 +255,7 @@ function overlayFilters(target, overlay = {}) {
 }
 
 function buildBatchFiltersFromBody(body = {}) {
+  assertParsableDateBounds(body);
   const {
     filters = {},
     advancedRules,
@@ -481,6 +512,7 @@ module.exports = {
   countAndExtractLogBatchEntries,
   getLogBatchPage,
   buildBatchFiltersFromBody,
+  assertParsableDateBounds,
   buildMultiErrorEventMatcher: buildBatchEventMatcher,
   analyzeMultiError,
   analyzeMergedErrorFilters,

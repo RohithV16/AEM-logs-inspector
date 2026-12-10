@@ -6,7 +6,8 @@ const {
   analyzeMultiError,
   analyzeMergedErrorFilters,
   countAndExtractMultiErrorEntries,
-  buildBatchFiltersFromBody
+  buildBatchFiltersFromBody,
+  assertParsableDateBounds
 } = require('../services/multiErrorAnalysisService');
 const { sanitizeErrorMessage } = require('../utils/files');
 
@@ -98,6 +99,7 @@ function createMultiErrorRouter() {
         throw new Error('Please provide two or more log paths.');
       }
 
+      assertParsableDateBounds(req.body);
       const result = await analyzeLogBatch(input, filters || {});
       sendBatchAnalyzeResponse(res, result);
     } catch (error) {
@@ -144,6 +146,7 @@ function createMultiErrorRouter() {
         throw new Error('Please provide two or more error log paths.');
       }
 
+      assertParsableDateBounds(req.body);
       const result = await analyzeMultiError(input, filters || {});
       sendBatchAnalyzeResponse(res, result);
     } catch (error) {
