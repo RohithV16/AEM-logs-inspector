@@ -1,0 +1,241 @@
+# Improvement backlog
+
+Anything the stability sweep finds that is **not a defect** lands here instead of
+in a commit: format variants we have not decided to support, duplicated logic,
+performance wins, and API/UI surfaces that need a decision before code changes.
+
+Rules for the file:
+
+- One entry per idea, in the section it belongs to, newest first.
+- Each entry says **what** is wrong, **evidence** (the command/output that shows
+  it), and **why it is not fixed yet** (a decision is needed, it is not
+  user-visible, or it is a larger change than a sweep should land unattended).
+- Fixing an entry: implement it with a test, delete the entry in the same commit.
+- A defect (wrong verdict, crash, silent empty result, contradiction with the
+  docs) never belongs here — it gets fixed and pushed on the branch.
+
+Last updated by the 10-minute sweep; keep the headings stable so appends merge.
+
+## Semantics that need a decision
+
+### IMP-21 · `/api/analyze/batch` accepts `filters` but the matcher only reads `advancedRules`
+
+`analyzeBatch()` builds its matcher as `buildBatchEventMatcher({ advancedRules })`,
+so every other key a caller posts — `cache`, `status`, `method`, `level`,
+`from`/`to` — is dropped and the response reports `success:true` with the
+unfiltered totals. The route also calls `assertParsableDateBounds(body)`, i.e. it
+validates date bounds it then never applies.
+
+Evidence: `POST /api/analyze/batch {"input":[cdn_2026-03-29.log,batch_cache_alias_cdn.log],"filters":{"cache":"MISS"}}`
+→ `summary.totalEvents` 4 (identical to no filter), while `/api/filter/batch` with
+the same filter returns 2.
+
+Deferred: needs a decision — is `/api/analyze/batch` deliberately unfiltered
+(the dashboard applies filters through `/api/filter/batch`), or should it build
+its filters with `buildBatchFiltersFromBody()` like every other batch route? If
+unfiltered, the `filters` parameter and the bound validation should go.
+
+### IMP-22 · `severity` filters the dispatcher/httpderror branches and the batch matcher, not single-file error logs
+
+The dispatcher and httpderror branches of `/api/raw-events` map
+`level || severity`, and `buildBatchEventMatcher` reads `filters.level ||
+filters.severity`. For an AEM error log the single-file routes read only
+`level`: `buildEntryFilter` and `extractPageWithBaseCounts` never look at
+`severity`, so a `severity` selection returns every row with `success:true`.
+
+Evidence: `POST /api/raw-events {filePath: tests/fixtures/author_aemerror.log, severity:"WARN"}`
+→ `total` 2 (all rows) while `level:"WARN"` → 1; `/api/filter` with
+`filters.severity:"WARN"` also returns 2 rows.
+
+Deferred: `severity` is a level synonym in the batch vocabulary but is not
+published in LOG-TYPES §6 for the single-file views. Decide whether it is an
+alias of `level` everywhere (then normalise it with the other aliases, once) or
+drop it from `buildBatchFiltersFromBody`'s accepted keys.
+
+### IMP-01 · Bare numeric access durations are milliseconds, but the comment says `%D`
+
+`normalizeAccessDuration()` returns a bare integer unchanged (ms) while the
+function comment claims Apache's `%D` is microseconds, and `slowRequests` uses a
+>1000 ms threshold. A `%D`-shaped log is therefore inflated 1000×, and every
+request reads as slow.
+
+Evidence: `parseAccessLine('… "-" "curl" 12345').responseTime === 12345`.
+
+Deferred: both conventions appear in the wild; picking one changes the meaning
+of every existing fixture and dashboard threshold. Needs a decision: bare = µs
+(and require `ms`) or drop the `%D` claim from the comment.
+
+### IMP-02 · LogFormat variants: referrer without user-agent, and non-`[A-Z]` methods
+
+`ACCESS_LINE_PATTERN` treats referrer and user-agent as an optional **pair** and
+requires `[A-Z]+` for the method, so `"%r" %>s %b "%{Referer}i"` (common +
+referrer) and a lowercase method token drop the whole record.
+
+Evidence: `parseAccessLine('10.0.0.5 - - [29/Mar/2026:00:00:00 +0000] "GET /a HTTP/1.1" 200 1234 "https://example.com/"')`
+returns `null`; `"get /a HTTP/1.1"` likewise.
+
+Deferred: widening the pattern changes detection scoring for every file (a
+lenient access pattern can outscore a stricter error/dispatcher parser). Decide
+whether these are supported dialects, then add fixtures for them first.
+
+### IMP-03 · A `-` client ident is kept as the client IP for plain Apache lines
+
+The Cloud Manager branch normalises a `-` ident to `''`, the plain-APACHE branch
+does not, so `clientIp === '-'` and `filterOptions.clientIps` offers `-` as a
+chip.
+
+Evidence: `parseAccessLine('- - - [29/Mar/2026:00:00:00 +0000] "GET /a HTTP/1.1" 200 10 "-" "curl" 20ms').clientIp === '-'`.
+
+Deferred: harmless for analysis, but touching the shared client slot needs the
+same fixtures as IMP-02.
+
+### IMP-04 · Pre-rewrite AEM access shape (`<ts> [thread] <client> <method> …`) is unsupported
+
+The dedicated pattern was removed in favour of the CLF-based one; a file in the
+old shape now scores 0 and is reported unknown.
+
+Evidence: `'29/Mar/2026:00:00:05 +0000 [qtp123-45] 10.0.0.7 GET /content/x HTTP/1.1 200 4321 23ms'`
+matched the removed `AEM_ACCESS_PATTERN`, `parseAccessLine` now returns `null`.
+
+Deferred: no real capture proves any 6.5 deployment writes it. Either re-add it
+as a tertiary pattern with a captured sample, or state it as unsupported in
+LOG-TYPES "unsupported shapes".
+
+### IMP-05 · CDN single-file filter has no `clientIp` predicate
+
+`buildCDNFilter` reads status/cache/country/pop/host/ttfb but not `clientIp`,
+although the batch matcher publishes `clientIp` and CDN events can carry one.
+
+Deferred: the CDN panel does not offer an IP filter, so nothing is visibly
+broken; adding it invents semantics for a field the CDN dataset rarely has.
+
+### IMP-06 · Batch matcher has no `module` / `errorCode` branch
+
+A mixed batch publishes `httpderror.clientIps/modules/errorCodes` chips, but
+`buildBatchEventMatcher` has no `module`/`errorCode` branch, so selecting one
+would return every row.
+
+Deferred: `inferBatchLogType` routes an httpderror-only batch to its per-type
+filter panel (`/api/filter`, which does honour them); the gap only shows in a
+mixed batch. Confirm the mixed-batch UI exposes those chips before adding
+branches.
+
+### IMP-07 · Mixed batches merge two pod namespaces into `requestOptions().pods`
+
+`aggregatedStats.pods` accumulates `tracker.pods` from `request`, `access` **and**
+`error` sources, so a mixed batch can advertise an AEM instance id under the
+request panel's Pod select.
+
+Evidence: mixed `author_aemerror.log` + `author_aemrequest.log` → `filterOptions.request.pods`
+contains the error pod.
+
+Deferred: needs per-type bucket keying (see IMP-12) rather than a one-line matcher
+change; no user report yet.
+
+### IMP-08 · Cloud Manager `--days` accepts junk and negatives
+
+`cloudmanager analyze --days abc` reaches `getDateRange()` and returns
+`Invalid time value`; `--days -5` is passed through to the `aio` command.
+
+Evidence: `node src/index.js cloudmanager analyze --programId 1 --environmentId 1 --service author --logName aemerror --outputDir /tmp --days abc`.
+
+Deferred: CLI validation is a small, self-contained change, but the right
+behaviour (clamp to 1, or reject with usage) is a product decision.
+
+## Duplication and architecture
+
+### IMP-09 · The dashboard re-implements the hourly-key parser (broke CI once)
+
+`public/app.js:setDateRangeBounds()` parsed timeline keys itself, assuming the
+legacy shapes (`05.04.2026 00`, `29/Mar/2026:00`). When the API moved to the
+canonical `YYYY-MM-DD HH` axis, the parser built `undefined-undefined-2026-04-05`
+and seeded the date pickers with it; the server (correctly) rejected the bound
+and three E2E files failed.
+
+Evidence: CI run on `a4c74ca`, `tests/e2e/log-types.test.js` "Analysis failed:
+Invalid from date".
+
+Fixed minimally (canonical key first, refuse to seed unreadable keys) — the
+improvement is to stop parsing keys at all: return `firstTimestamp`/`lastTimestamp`
+(or `range: {from,to}`) on every analysis payload and let the UI trust it.
+
+### IMP-10 · Two percentile implementations
+
+`requestLogService` and `batchAnalysisService` each define nearest-rank
+percentiles; `routes/filter.js` now carries a third inline copy. Extract one
+helper (`utils/stats.js`) so the definition cannot drift again.
+
+### IMP-11 · Three filter-alias normalisers
+
+`routes/filter.js`, `routes/events.js` and `multiErrorAnalysisService` each map
+`status/httpStatus`, `minTime/minResponseTime`, `cache/cacheStatus`,
+`country/clientCountry` … themselves. The sweeps fixed the same alias drift three
+times, one endpoint at a time. One shared normaliser would prevent the fourth.
+
+### IMP-12 · Aggregates are keyed globally, not per log type
+
+`aggregatedStats` merges `methods`/`statuses`/`clientIps`/`pods` across types, so
+`buildFilterOptionsFromStats` cannot tell which bucket belongs to which type
+(root cause of IMP-06/IMP-07). Keying the buckets by `event.logType` first and
+merging per section afterwards fixes both and makes `byType` self-consistent.
+
+### IMP-13 · `analyzeRequestLog`'s work is repeated per view
+
+`/api/analyze`, `/api/filter`, `/api/raw-events` and the batch routes each stream
+and aggregate the same file independently; `analysisCache` only helps the
+single-file summary path. A shared per-file parse cache (or one pass returning
+several views) would cut repeated I/O on the dashboard's normal "analyze then
+filter" flow.
+
+### IMP-14 · `analyzeLogFileStream` computes progress from a line count over bytes
+
+`percent = totalLines / fileSize * 100` (analyzer.js:320) mixes units. Exported
+but unused in `src/`/`public/`, so it cannot mislead today; delete it or fix it
+when something starts calling it.
+
+## Performance
+
+### IMP-15 · Extraction cache is keyed on mtime and never evicted
+
+`~/.aem-logs/extracted/<sha1(path|size|mtime)>` grows without bound: re-downloading
+the same bundle to the same path (the daily Cloud Manager cycle) creates a new
+directory and re-extracts every member.
+
+Evidence: `touch` a bundle, re-run, `ls -1 ~/.aem-logs/extracted | wc -l` increases.
+
+Deferred: needs a cache policy (path-keyed in-place re-extract, plus a sweep of
+directories whose archive no longer exists) and a decision about concurrent
+readers.
+
+### IMP-16 · `buildSearchText` is rebuilt for every filter test on every event
+
+Each `matcher(event)` call joins ~30 fields into a lowercased string. For a
+50k-row batch with several filters this dominates CPU; memoise per event (or
+build it once in `normalizeCorrelationEvent`).
+
+### IMP-17 · `/api/cloudmanager/validate-output-directory` ignores the body
+
+The endpoint validates nothing from the request and always answers success; no
+dashboard caller. Either implement it against the posted path or remove it.
+
+## Tests and observability
+
+### IMP-18 · `public/app.js` has no unit-level coverage
+
+Everything in the dashboard is exercised only through Playwright, so a pure
+function like `setDateRangeBounds`/`normalizeDateTimeForApi` can break without a
+fast test — IMP-09 was found by CI, not by the unit suite. Extract the pure
+helpers into a module the Node test suite can require.
+
+### IMP-19 · Uncovered branches in `analyzer`/`errorLogService`
+
+`parseTrendTimestamp`'s non-AEM branch and the empty-`daily` return in
+`getTrendComparison` are uncovered; several `buildBatchEventMatcher` branches
+(`pkg`, category) have no direct test. Coverage is 74 % statements / 61 % branches
+for `analyzer.js`.
+
+### IMP-20 · Correlation events document `clientPort` but nobody populates it
+
+LOG-TYPES §6 lists `clientPort` on correlation events; the access parser never
+sets it and no test asserts it. Either parse the port from the client token or
+drop the claim.
