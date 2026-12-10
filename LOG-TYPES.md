@@ -27,6 +27,32 @@ Cloud Manager exposes these per service, per Adobe's
 `CLOUD_MANAGER_LOG_OPTIONS` in the registry holds that matrix, and the mocked
 `aio` used by the UI and tests reads from it, so a new option is one edit.
 
+## 1.1 Line dialects
+
+Formats are not one shape each; the parser accepts the dialects documented below.
+
+- **Dispatcher** — classic `[Sun Mar 29 00:00:00 2026] [I] [pid 1 (tid 2)] …`
+  and Cloud Manager / AMS `[17/Jul/2020:23:48:06 +0000] [I] [cm-p…-publish-…] …`
+  (zone optional, second bracket optional or holding the pod). Request lines may
+  omit `HTTP/x.y`, use `-` for an unknown status, carry negative or absent
+  durations, and write `[action miss]` or `[actionmiss]`. All of them parse to the
+  same payload (`method`, `url`, `status`, `responseTime`, `farm`, `renderer`,
+  `cacheStatus`, `pod`, `requestAction`).
+- **Request** — `31/Mar/2009:11:32:57 +0200 [379] -> GET /path HTTP/1.1`, with the
+  Cloud Manager `[cm-p…]` pod suffix optional on both `->` and `<-` lines.
+- **Access** — Apache common/combined/CLF and AEM `timestamp [thread] ip METHOD …`,
+  timing suffix `ms`/`us`/`s`, X-Forwarded-For chains.
+- **HTTPD error** — `[Day Mon DD HH:MM:SS.micro YYYY] [module:level] [pid N:tid N]
+  [client ip:port] AHnnnnn: message`.
+- **Error** — Cloud Manager (`[cm-p…] *LEVEL* [thread]`), simple, HTTP-context and
+  ISO variants; unindented exception lines are continuations, not records.
+- **CDN** — JSON lines with `timestamp` + `status`; missing timing fields degrade
+  to 0, never `NaN`.
+
+Timestamps carrying an explicit zone are converted with that zone
+(`parseRequestTimestamp`), so access/request/dispatcher events sort and bucket
+identically on a developer machine and on CI.
+
 ## 2. File name detection
 
 `resolveLogTypeFromFileName()` lowercases the whole path and returns the first
