@@ -211,14 +211,18 @@ and merged hours 00–09 of a request log into one bucket.
   `Z`/`±hh:mm`/`±hhmm` offset wins, a zone-less ISO bound (space- or
   `T`-separated, which is what the dashboard sends) means UTC, and RFC-1123
   (`Sun, 05 Apr 2026 00:00:01 GMT`) parses. A bound that cannot be parsed is
-  reported, not silently ignored.
+  reported, not silently ignored. `from`/`to` and their dashboard/README
+  spelling `startDate`/`endDate` are one vocabulary on every single-file and
+  batch route: /api/raw-events used to read only `from`/`to`, so a
+  `startDate` bound (or a bad one) was dropped while /api/filter and the batch
+  pages applied or rejected it.
 - The merged timeline sorts by real instants: zone-less CLF dispatcher stamps
   (`29/Nov/2022:07:35:17`) are read as UTC like zone-less ISO, instead of
   falling to epoch 0 and dragging hours-apart events into one incident.
 - Every filter option the batch publishes is honoured by the batch matcher:
-  `pod`, `clientIp`, `farm`, `filterAction`, `method`, `status`, `cache`,
-  `country`, `pop`, `host`, `sourceFile`, `hourOfDay`, `level`, `logger`,
-  `thread`, `package`, `exception`, `category`, `minTime`/`maxTime`
+  `pod`, `clientIp`, `farm`, `filterAction`, `method`, `status`, `cache`
+  (`cacheStatus`), `country`, `pop`, `host`, `sourceFile`, `hourOfDay`, `level`,
+  `logger`, `thread`, `package`, `exception`, `category`, `minTime`/`maxTime`
   (aliases of `minResponseTime`/`maxResponseTime`). The free-text `search`
   reads log content only — matching the file name returned every row of that
   file in the table and the CSV while the single-file view returned none.
