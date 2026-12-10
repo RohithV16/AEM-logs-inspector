@@ -27,7 +27,14 @@ const LOG_PATTERN_SIMPLE = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[([
  * Groups: 1=timestamp, 2=thread, 3=level, 4=threadName(=ip context), 5=loggerCandidate, 6=message
  */
 const LOG_PATTERN_HTTP = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[([^\]]+)\] \*(\w+)\* \[(\d{1,3}(?:\.\d{1,3}){3} \[\d+\] (?:HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS) \S+ HTTP\/[\d.]+)\] ([a-zA-Z][a-zA-Z0-9_.<>]*) (.+)$/;
-const LOG_PATTERN_ISO = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\s+\*(\w+)\*\s+([a-zA-Z][a-zA-Z0-9_.<>$]*)?\s*(.+)$/;
+/**
+ * ISO-8601 error line: timestamp *LEVEL* logger message
+ * The fractional part is optional and the zone is any ISO offset — AEM writes
+ * `…T00:00:00.123Z`, but the JDK's ISO_OFFSET_DATE_TIME (and therefore the same
+ * line in a configured log pattern) gives `…T00:00:00.123+05:30` or `…T00:00:00Z`.
+ */
+const ISO_TIMESTAMP_PATTERN = '(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:?\\d{2}))';
+const LOG_PATTERN_ISO = new RegExp(`^${ISO_TIMESTAMP_PATTERN}\\s+\\*(\\w+)\\*\\s+([a-zA-Z][a-zA-Z0-9_.<>$]*)?\\s*(.+)$`);
 
 /* === Request, Access, Dispatcher, and HTTPD Patterns === */
 /**
@@ -307,7 +314,7 @@ function detectLogTypeFromLine(line) {
   if (AEM_ACCESS_PATTERN.test(trimmed) || APACHE_ACCESS_PATTERN.test(trimmed)) return 'access';
   if (REQUEST_PATTERN.test(trimmed) || RESPONSE_PATTERN.test(trimmed)) return 'request';
   if (/^\d{2}\/\w{3}\/\d{4}:/.test(trimmed)) return 'request';
-  if (/^\d{2}\.\d{2}\.\d{4}/.test(trimmed) || /^\d{4}-\d{2}-\d{2}T/.test(trimmed)) return 'error';
+  if (LOG_PATTERN_ISO.test(trimmed) || /^\d{2}\.\d{2}\.\d{4}/.test(trimmed)) return 'error';
   return null;
 }
 
@@ -465,8 +472,7 @@ function scoreLogFamilies(lines) {
       LOG_PATTERN_SIMPLE.test(line) ||
       LOG_PATTERN_HTTP.test(line) ||
       LOG_PATTERN_ISO.test(line) ||
-      /^\d{2}\.\d{2}\.\d{4}/.test(line) ||
-      /^\d{4}-\d{2}-\d{2}T/.test(line)
+      /^\d{2}\.\d{2}\.\d{4}/.test(line)
     ) {
       counts.error++;
       seenRecord = true;

@@ -2,7 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
-const { detectLogSignature, scoreLogFamilies } = require('../../src/parser');
+const { detectLogSignature, scoreLogFamilies, parseLine } = require('../../src/parser');
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures');
 const fixture = name => path.join(FIXTURES, name);
@@ -90,9 +90,34 @@ describe('content-scored detection', () => {
     expect(scores.considered).toBe(2);
   });
 
+  test('ISO error lines with an offset or no fraction are parsed, not just detected', async () => {
+    // Regression: detection counted any `YYYY-MM-DDTHH:MM:SS…` prefix as error, but
+    // LOG_PATTERN_ISO only accepted `.123Z`, so an ISO log with a `+05:30` offset (or
+    // no fraction) was "supported" with 0 rows and exit 0.
+    const signature = await detectLogSignature(fixture('aemerror_iso_offset.log'));
+    expect(signature.logType).toBe('error');
+    expect(signature.supported).toBe(true);
+    expect(signature.matchedLines).toBe(3);
+
+    const lines = fs.readFileSync(fixture('aemerror_iso_offset.log'), 'utf-8').trim().split('\n');
+    const parsed = lines.map(line => parseLine(line));
+    expect(parsed.every(Boolean)).toBe(true);
+    expect(parsed.map(entry => entry.level)).toEqual(['ERROR', 'WARN', 'ERROR']);
+    expect(parsed[0].timestamp).toBe('2026-03-29T00:00:01.123+05:30');
+    expect(parsed[2].timestamp).toBe('2026-03-29T00:00:03Z');
+  });
+
+  test('an ISO-looking line the error parser cannot read does not score as error', () => {
+    // A bare ISO prefix with no `*LEVEL*` marker is not an AEM error record; it used
+    // to inflate matchedLines and turn an unknown file into an empty error report.
+    const scores = scoreLogFamilies(['2026-03-29T00:00:01.123+05:30 just some text']);
+    expect(scores.counts.error).toBe(0);
+  });
+
   test('every supported fixture is detected as its own type', async () => {
     const expectations = {
       'author_aemerror.log': 'error',
+      'aemerror_iso_offset.log': 'error',
       'author_aemrequest.log': 'request',
       'author_aemaccess.log': 'access',
       'publish_httpdaccess.log': 'access',
