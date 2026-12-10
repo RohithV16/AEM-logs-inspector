@@ -44,8 +44,11 @@ Formats are not one shape each; the parser accepts the dialects documented below
   `cm-p1-e1-aem-author-x - example@adobe.com 30/Apr/2020:17:37:14 +0000 "GET /a HTTP/1.1" 200 1141 "ref" "ua"`.
   A `cm-p…` first token means the pod (and family `aem-access`), otherwise the
   token is the client (or an X-Forwarded-For chain). Timing suffix `ms`/`us`/`s`
-  is honoured; `-` for client/user/bytes/status degrades to empty/0/`null`, and a
-  quoted field may contain Apache's `\"` / `\\` escapes.
+  is honoured; `-` for client/user/bytes/status degrades to empty/0/`null`, a
+  `-` request column (Apache's `%r` when the request line never arrived — a `408`
+  or `400` on a dropped connection) keeps the record with an empty method and
+  URL instead of dropping it, and a quoted field may contain Apache's `\"` /
+  `\\` escapes.
 - **HTTPD error** — Apache 2.4 `[Day Mon DD HH:MM:SS.micro YYYY] [module:level]
   [pid N:tid N] [client ip:port] AHnnnnn: message` and the Cloud Manager form
   `Fri Jul 17 02:19:48.093820 2020 [mpm_worker:notice] [pid 1:tid …] [cm-p…]

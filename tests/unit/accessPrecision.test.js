@@ -81,4 +81,19 @@ describe('access log precision', () => {
     // The Cloud Manager line carries the pod and no client; the on-prem line carries the chain.
     expect(result.filterOptions.clientIps).toEqual(['10.0.0.6']);
   });
+
+  test('a "-" request column (408/400 on a dropped connection) is a record, not a parse failure', async () => {
+    const entry = parseAccessLine('10.0.0.5 - - [29/Mar/2026:00:00:00 +0000] "-" 408 -');
+    expect(entry).not.toBeNull();
+    expect(entry.method).toBe('');
+    expect(entry.url).toBe('');
+    expect(entry.status).toBe(408);
+    expect(entry.bytes).toBe(0);
+
+    const result = await analyzeRequestLog(path.join(FIXTURES, 'publish_httpdaccess_empty_request.log'));
+    expect(result.summary.totalRequests).toBe(4);
+    expect(result.filterOptions.statuses).toEqual([200, 400, 408]);
+    // Only the one complete request contributes a URL.
+    expect(result.results).toEqual([{ url: '/content/site.html', count: 1 }]);
+  });
 });

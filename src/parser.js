@@ -61,8 +61,15 @@ const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(
  * The prefix is always three tokens (client/pod, ident, user); a `cm-p…` first
  * token is a pod, anything else is the client. The timestamp may be bracketed.
  * Group 1 accepts an X-Forwarded-For chain; group 12 keeps the timing unit.
+ *
+ * The request column may be `-`: Apache writes `"-"` for `%r` when the request
+ * line never arrived (TLS handshake failures, `408 Request Timeout`, `400 Bad
+ * Request`). The record is still a complete CLF line with a status and a byte
+ * count, so it must parse (method/url degrade to empty) instead of being
+ * dropped — a scan-heavy publish log is mostly those lines and used to be
+ * rejected as "Unknown log format".
  */
-const ACCESS_LINE_PATTERN = /^("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+(\S+)\s+(\S+)\s+\[?(\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\]?\s+"([A-Z]+)\s+(\S+?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3}|-)\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)"\s+"((?:[^"\\]|\\.)*)")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
+const ACCESS_LINE_PATTERN = /^("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+(\S+)\s+(\S+)\s+\[?(\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\]?\s+"(-|[A-Z]+)\s*(\S*?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3}|-)\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)"\s+"((?:[^"\\]|\\.)*)")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
 // Historical names: both families share the record shape, only the pod prefix differs.
 const APACHE_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
 const AEM_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
@@ -791,6 +798,12 @@ function parseAccessLine(line) {
   const clientToken = cloudManagerPod ? (secondToken === '-' ? '' : secondToken) : firstToken;
   const forwardedFor = clientToken ? splitForwardedFor(clientToken) : [];
 
+  // `"-"` is Apache's %r for a record whose request line never arrived
+  // (408/400 on a dropped connection): the record still has a status and a
+  // byte count, so keep it with an empty method and URL.
+  const requestMethod = method === '-' ? '' : method;
+  const requestUrl = method === '-' ? '' : url;
+
   return {
     type: 'access',
     timestamp: parsedTimestamp ? parsedTimestamp.toISOString().slice(0, 19) : timestamp,
@@ -802,8 +815,8 @@ function parseAccessLine(line) {
     clientIp: forwardedFor[0] || '',
     forwardedFor: forwardedFor.length > 1 ? forwardedFor : [],
     user: thirdToken && thirdToken !== '-' ? thirdToken : '',
-    method,
-    url,
+    method: requestMethod,
+    url: requestUrl,
     httpVersion,
     status: status === '-' ? null : parseInt(status, 10),
     bytes,
