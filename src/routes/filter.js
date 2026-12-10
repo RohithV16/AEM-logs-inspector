@@ -100,6 +100,13 @@ function createFilterRouter() {
           if (entry.method) methods[entry.method] = (methods[entry.method] || 0) + 1;
           if (entry.status) {
             statuses[entry.status] = (statuses[entry.status] || 0) + 1;
+          }
+          /* Latency belongs to the record, not to its HTTP status: an access log
+             line can carry a duration while the status field is "-". Gating this
+             on the status both dropped those durations and divided by a zero
+             length, so the filtered summary reported null while /api/analyze
+             reported the real average for the same file. */
+          if (typeof entry.responseTime === 'number' && !isNaN(entry.responseTime)) {
             responseTimes.push(entry.responseTime);
             totalResponseTime += entry.responseTime;
           }
@@ -113,7 +120,9 @@ function createFilterRouter() {
         }
         
         responseTimes.sort((a, b) => a - b);
-        const avgResponseTime = totalRequests > 0 ? Math.round(totalResponseTime / responseTimes.length) : 0;
+        const avgResponseTime = responseTimes.length > 0
+          ? Math.round(totalResponseTime / responseTimes.length)
+          : 0;
         
         return res.json({
           success: true,
