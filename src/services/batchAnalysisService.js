@@ -280,8 +280,18 @@ function trackAccessEntry(tracker, entry) {
 
 function trackDispatcherEntry(tracker, entry) {
   const level = String(entry.level || '').toUpperCase();
-  if (level === 'ERROR') tracker.totalErrors++;
-  if (level === 'WARN') tracker.totalWarnings++;
+  /* totalErrors/totalWarnings counted these records but never registered their
+     messages, so a dispatcher-only batch reported "1 error, 0 unique" while the
+     merged summary of the same events said 1 distinct message. The unique sets
+     are what the batch summary and the alerts thresholds read. */
+  if (level === 'ERROR') {
+    tracker.totalErrors++;
+    if (entry.message) tracker.uniqueErrorMessages.add(normalizeMessage(entry.message));
+  }
+  if (level === 'WARN') {
+    tracker.totalWarnings++;
+    if (entry.message) tracker.uniqueWarningMessages.add(normalizeMessage(entry.message));
+  }
   if (level) tracker.levels[level] = (tracker.levels[level] || 0) + 1;
 
   if (entry.farm) {
@@ -316,8 +326,18 @@ function trackHttpdErrorEntry(tracker, entry) {
   const level = String(entry.level || '').toLowerCase();
   const isError = ['emerg', 'alert', 'crit', 'error'].includes(level);
   const isWarn = level === 'warn';
-  if (isError) tracker.totalErrors++;
-  if (isWarn) tracker.totalWarnings++;
+  // Same omission as the dispatcher tracker: the count was incremented but the
+  // message never reached the unique set, so batches mixing an Apache error log
+  // with the AEM error log undercounted uniqueErrors (and never tripped the
+  // alerts threshold).
+  if (isError) {
+    tracker.totalErrors++;
+    if (entry.message) tracker.uniqueErrorMessages.add(normalizeMessage(entry.message));
+  }
+  if (isWarn) {
+    tracker.totalWarnings++;
+    if (entry.message) tracker.uniqueWarningMessages.add(normalizeMessage(entry.message));
+  }
   if (level) tracker.levels[level] = (tracker.levels[level] || 0) + 1;
 
   if (entry.module) {
