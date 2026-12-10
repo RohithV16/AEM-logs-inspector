@@ -271,11 +271,23 @@ function formatTailEntry(entry = {}) {
   return JSON.stringify(entry);
 }
 
+/* A bundle whose every member failed is a failed analysis. The payload already
+   says so (success: false); the CLI printed "0 analysed, N failed" and exited
+   0, so a scripted run could not tell it apart from a good one. A single
+   unsupported file already exits 1, so the archive form must too. */
+function failOnUnanalyzedPayload(payload) {
+  if (!payload || payload.logType !== 'bundle') return;
+  if (payload.success === false) {
+    process.exitCode = 1;
+  }
+}
+
 async function runLocalAnalysis(filePath) {
   const targetPath = ensureLocalFile(filePath);
   printAnalysisHeader(targetPath);
   const { payload } = await analyzeResolvedLogFile(targetPath);
   printAnalysisPayload(payload);
+  failOnUnanalyzedPayload(payload);
 }
 
 async function runCloudManagerAnalysis(flags) {
@@ -299,6 +311,7 @@ async function runCloudManagerAnalysis(flags) {
   printAnalysisHeader(download.analyzedFile);
   const { payload } = await analyzeResolvedLogFile(download.analyzedFile);
   printAnalysisPayload(payload);
+  failOnUnanalyzedPayload(payload);
 }
 
 async function runCloudManagerTail(flags) {
