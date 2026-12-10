@@ -1,7 +1,7 @@
 /* === Imports === */
 const express = require('express');
 const { exportToCSV, exportToJSON, generatePDFSummary } = require('../exporter');
-const { collectBatchAnalysisEvents } = require('../services/multiErrorAnalysisService');
+const { collectBatchAnalysisEvents, buildBatchFiltersFromBody } = require('../services/multiErrorAnalysisService');
 const { checkAlerts } = require('../alerts');
 const { sanitizeErrorMessage } = require('../utils/files');
 
@@ -14,46 +14,18 @@ function createExportRouter() {
 
   async function resolveExportResults(body) {
     if (body && body.mode === 'batch' && body.input) {
-      const filters = body.filters || {};
-      /* The dashboard sends latency bounds under the request-log names
-         (minTime/maxTime); the batch matcher is keyed on the response-time
-         names. Passing only the latter dropped the bound, so an export of a
-         filtered batch contained rows the table had filtered out. */
-      const pick = (...values) => values.find((value) => value !== undefined && value !== null && value !== '');
-      return collectBatchAnalysisEvents(body.input, {
-        advancedRules: body.advancedRules || filters.advancedRules,
-        search: body.search || filters.search,
-        level: filters.level || filters.severity || body.level || body.severity,
-        logger: filters.logger || body.logger,
-        thread: filters.thread || body.thread,
-        package: filters.package || body.package,
-        exception: filters.exception || body.exception,
-        category: filters.category || body.category,
-        startDate: filters.startDate || body.startDate,
-        endDate: filters.endDate || body.endDate,
-        from: filters.from || body.from,
-        to: filters.to || body.to,
-        /* Every other key is read from `filters` first. `hourOfDay` was read only
-           from the top level, so the same filter object the batch table and
-           /api/raw-events/batch honour exported the whole file instead of the
-           selected hour. `pick` keeps hour 0 instead of treating it as absent. */
-        hourOfDay: pick(filters.hourOfDay, body.hourOfDay),
-        sourceFile: filters.sourceFile || body.sourceFile,
-        logType: filters.logType || body.logType,
-        method: filters.method || body.method,
-        status: filters.status || body.status || body.httpStatus,
-        pod: filters.pod || body.pod,
-        cache: filters.cache || body.cache,
-        country: filters.country || body.country || body.clientCountry,
-        pop: filters.pop || body.pop,
-        host: filters.host || body.host,
-        minResponseTime: pick(filters.minResponseTime, filters.minTime, body.minResponseTime, body.minTime),
-        maxResponseTime: pick(filters.maxResponseTime, filters.maxTime, body.maxResponseTime, body.maxTime),
-        minTtfb: pick(filters.minTtfb, body.minTtfb),
-        maxTtfb: pick(filters.maxTtfb, body.maxTtfb),
-        minTtlb: pick(filters.minTtlb, body.minTtlb),
-        maxTtlb: pick(filters.maxTtlb, body.maxTtlb)
-      }, { includeStackTrace: true });
+      /* The export used to spell out the filter vocabulary key by key while
+         every other batch endpoint built it with buildBatchFiltersFromBody().
+         Each key that was missing from that list — minTime/maxTime, hourOfDay,
+         clientIp, farm, filterAction — was silently dropped, so the CSV/JSON
+         contained rows the table and /api/raw-events/batch had filtered out.
+         Normalising the request the same way here keeps the export in step by
+         construction instead of one forgotten alias at a time. */
+      return collectBatchAnalysisEvents(
+        body.input,
+        buildBatchFiltersFromBody(body),
+        { includeStackTrace: true }
+      );
     }
 
     return body.results || body.events || [];

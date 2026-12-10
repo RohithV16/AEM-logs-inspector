@@ -99,4 +99,43 @@ describe('POST /api/export for batch analysis', () => {
     expect(nestedRows.map((row) => row.hour)).toEqual(['2026-05-24 07']);
     expect(nestedRows).toEqual(topLevelRows);
   });
+
+  test('honours a clientIp filter nested in filters instead of exporting every client', async () => {
+    /* The dashboard sends the access-log client filter as filters.clientIp;
+       /api/raw-events/batch applies it, but the export whitelisted its own keys
+       and dropped it — so the CSV contained rows from other clients. */
+    const nested = await post('/api/export/json', {
+      mode: 'batch',
+      input: [fastLogPath, slowLogPath],
+      filters: { clientIp: '192.168.1.2' }
+    });
+
+    expect(nested.status).toBe(200);
+    const rows = JSON.parse(nested.text);
+    expect(rows.map((row) => row.url)).toEqual(['/content/slow.html']);
+    expect(rows.every((row) => row.clientIp === '192.168.1.2')).toBe(true);
+  });
+
+  test('honours the dispatcher filterAction nested in filters', async () => {
+    const dispatcherOne = path.join(tempDir, 'dispatcher-one.log');
+    const dispatcherTwo = path.join(tempDir, 'dispatcher-two.log');
+    fs.writeFileSync(dispatcherOne, [
+      '[Sun Mar 29 00:00:00 2026] [I] [pid 1 (tid 2)] Filter /content/site: ALLOW',
+      '[Sun Mar 29 00:00:01 2026] [I] [pid 1 (tid 2)] Filter /content/private: BLOCK'
+    ].join('\n'), 'utf8');
+    fs.writeFileSync(dispatcherTwo, [
+      '[Sun Mar 29 00:00:02 2026] [I] [pid 1 (tid 2)] "GET /content/site.html HTTP/1.1" HIT aem-publish 12ms [publishfarm/0]'
+    ].join('\n'), 'utf8');
+
+    const res = await post('/api/export/json', {
+      mode: 'batch',
+      input: [dispatcherOne, dispatcherTwo],
+      filters: { filterAction: 'ALLOW' }
+    });
+
+    expect(res.status).toBe(200);
+    const rows = JSON.parse(res.text);
+    expect(rows.length).toBe(1);
+    expect(rows[0].filterAction).toBe('ALLOW');
+  });
 });
