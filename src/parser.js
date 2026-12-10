@@ -90,6 +90,18 @@ const HTTPD_ERROR_PATTERN = new RegExp(
 );
 const ERROR_LOG_REQUEST_CONTEXT_PATTERN = /(?:^|]\s)(HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS)\s+(\S+)\s+HTTP\/[\d.]+$/;
 const STREAM_HIGH_WATER_MARK = 512 * 1024;
+
+/**
+ * True when the path names a gzip member. Extensions are matched
+ * case-insensitively here because validation (`utils/files.js`) accepts
+ * `.GZ`/`.Gz` too: a case-sensitive check downstream read the compressed
+ * bytes as UTF-8 and produced a zero-entry analysis with a success exit.
+ * @param {string} filePath
+ * @returns {boolean}
+ */
+function isGzipPath(filePath) {
+  return String(filePath || '').toLowerCase().endsWith('.gz');
+}
 const MAX_SIGNATURE_SAMPLE_LINES = 3;
 // Content detection samples this many non-empty lines before deciding the type.
 // Five lines (the old window) was enough for a canonical Cloud Manager file and
@@ -389,7 +401,7 @@ function buildSignatureFromLogType(logType, detectedBy = 'filename', sampleLines
  */
 function readLogSampleLines(filePath, maxLines = DETECTION_SAMPLE_LINES) {
   return new Promise((resolve) => {
-    const isGz = String(filePath || '').toLowerCase().endsWith('.gz');
+    const isGz = isGzipPath(filePath);
     let source;
     try {
       const fileStream = fs.createReadStream(filePath);
@@ -657,7 +669,7 @@ function parseAllLevels(filePath) {
  * @yields {Object} Log entries with stack traces
  */
 async function* createLogStream(filePath, options = {}) {
-  const isGz = filePath.endsWith('.gz');
+  const isGz = isGzipPath(filePath);
   let stream;
 
   if (isGz) {
@@ -799,7 +811,7 @@ function parseAccessLine(line) {
  * @yields {Object} Parsed access entries
  */
 async function* createAccessLogStream(filePath) {
-  const isGz = filePath.endsWith('.gz');
+  const isGz = isGzipPath(filePath);
   let stream;
 
   if (isGz) {
@@ -875,7 +887,7 @@ function parseRequestLine(line) {
  * @yields {Object} Parsed request/response entries
  */
 async function* createRequestLogStream(filePath) {
-  const isGz = filePath.endsWith('.gz');
+  const isGz = isGzipPath(filePath);
   let stream;
   
   // Gzip detection allows processing archived logs without manual decompression
@@ -989,7 +1001,7 @@ function parseCDNLine(line) {
  * @yields {Object} Parsed CDN entries
  */
 async function* createCDNLogStream(filePath) {
-  const isGz = filePath.endsWith('.gz');
+  const isGz = isGzipPath(filePath);
   let stream;
   
   if (isGz) {
@@ -1178,7 +1190,7 @@ function parseDispatcherLine(line) {
  * @yields {Object} Parsed dispatcher entries
  */
 async function* createDispatcherLogStream(filePath) {
-  const isGz = filePath.endsWith('.gz');
+  const isGz = isGzipPath(filePath);
   let stream;
 
   if (isGz) {
@@ -1282,7 +1294,7 @@ function parseHttpdErrorLine(line) {
  * @yields {Object} Parsed HTTPD error entries
  */
 async function* createHttpdErrorLogStream(filePath) {
-  const isGz = filePath.endsWith('.gz');
+  const isGz = isGzipPath(filePath);
   let stream;
 
   if (isGz) {
@@ -1332,7 +1344,7 @@ async function detectLogTypeAndCreateStream(filePath, options = {}) {
   }
 
   if (signature.detectedBy === 'filename') {
-    const isGz = String(filePath || '').toLowerCase().endsWith('.gz');
+    const isGz = isGzipPath(filePath);
     if (!isGz) {
       return { logType: signature.logType, logFamily: signature.logFamily, stream: null };
     }
@@ -1355,7 +1367,7 @@ async function detectLogTypeAndCreateStream(filePath, options = {}) {
     return { logType: signature.logType, logFamily: signature.logFamily, stream: createLogStream(filePath, parserOptions) };
   }
 
-  const isGz = String(filePath || '').toLowerCase().endsWith('.gz');
+  const isGz = isGzipPath(filePath);
   const rawStream = fs.createReadStream(filePath, {
     highWaterMark: STREAM_HIGH_WATER_MARK
   });
