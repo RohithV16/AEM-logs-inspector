@@ -68,6 +68,24 @@ describe('Cloud Manager / AMS dispatcher format', () => {
     expect(parseDispatcherTimestamp('not a timestamp')).toBeNull();
   });
 
+  test('the hourly timeline buckets by the zone in the line, not the host', async () => {
+    // LOG-TYPES.md §1.1 promises that zone-carrying timestamps "sort and bucket
+    // identically on a developer machine and on CI". Building the bucket from
+    // Date getters broke that: the +0900 line below landed in "14" on UTC and
+    // "20" on IST.
+    const { analyzeDispatcherLogFromStream } = require('../../src/services/dispatcherLogService');
+    const lines = [
+      '[17/Jul/2020:23:48:06 +0900] [I] "GET /content/x.html" 200 5ms [publishfarm/0]',
+      '[Sun Mar 29 00:00:02 2026] [I] [pid 1 (tid 2)] "GET /content/site.html HTTP/1.1" HIT aem-publish 12ms [publishfarm/0]'
+    ];
+    const stream = (async function* () {
+      for (const line of lines) yield parseDispatcherLine(line);
+    })();
+
+    const result = await analyzeDispatcherLogFromStream(stream, null);
+    expect(Object.keys(result.timeline).sort()).toEqual(['2020-07-17 23', '2026-03-29 00']);
+  });
+
   test('the whole file analyses instead of being rejected', async () => {
     const { logType, payload } = await analyzeResolvedLogFile(CM_DISPATCHER);
     expect(logType).toBe('dispatcher');

@@ -56,15 +56,41 @@ function runAnalysisWorker(filePath, onProgress) {
   });
 }
 
+const BUCKET_MONTHS = {
+  Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06',
+  Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12'
+};
+
 /**
  * Derives an hourly bucket string (YYYY-MM-DD HH) from a log entry.
+ * The bucket is the wall clock written in the line (classic
+ * `Sun Mar 29 00:00:00 2026`, or Cloud Manager `17/Jul/2020:23:48:06 +0000`),
+ * the same way the request and CDN services bucket. Deriving it from Date
+ * getters instead made a zone-carrying line land in a different hour on IST
+ * than on UTC CI, which contradicts the zone promise in LOG-TYPES.md §1.1.
  * @param {Object} entry - Parsed dispatcher log entry
  * @returns {string|null} Hourly key or null if unparseable
  */
 function getHourBucket(entry) {
-  const d = entry.parsedTimestamp instanceof Date && !isNaN(entry.parsedTimestamp.getTime())
+  const text = entry && entry.timestamp ? String(entry.timestamp).trim() : '';
+
+  const clf = text.match(/^(\d{1,2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2})/);
+  if (clf) {
+    const month = BUCKET_MONTHS[clf[2]];
+    if (month) return `${clf[3]}-${month}-${clf[1].padStart(2, '0')} ${clf[4]}`;
+  }
+
+  const classic = text.match(/^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})$/);
+  if (classic) {
+    const month = BUCKET_MONTHS[classic[1]];
+    if (month) return `${classic[6]}-${month}-${classic[2].padStart(2, '0')} ${classic[3]}`;
+  }
+
+  // Unknown timestamp shape: fall back to the parsed instant (local fields keep
+  // the old behaviour for anything neither dialect covers).
+  const d = entry && entry.parsedTimestamp instanceof Date && !isNaN(entry.parsedTimestamp.getTime())
     ? entry.parsedTimestamp
-    : (entry.timestamp ? parseDispatcherTimestamp(entry.timestamp) : null);
+    : (entry && entry.timestamp ? parseDispatcherTimestamp(entry.timestamp) : null);
 
   if (!d || isNaN(d.getTime())) return null;
 
