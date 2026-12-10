@@ -125,6 +125,16 @@ function nearestRank(sorted, p) {
   return sorted[Math.min(Math.max(rank, 0), sorted.length - 1)];
 }
 
+/* The hourly axis is the wall clock written in the line, not the instant that
+   text resolves to. The access parser rewrites `timestamp` to UTC ISO and keeps
+   the original CLF in `rawTimestamp`; bucketing a tracker on `timestamp` put a
+   `+0200` row written at 11:32 in hour 09 of the per-source timeline while the
+   merged timeline, heatmap and correlation stream (which read rawTimestamp)
+   put it in hour 11. One file then reported two hourly axes. */
+function entryHour(entry) {
+  return getHourBucket(entry.rawTimestamp || entry.timestamp);
+}
+
 function trackErrorEntry(tracker, entry) {
   if (entry.logger) {
     tracker.loggers[entry.logger] = (tracker.loggers[entry.logger] || 0) + 1;
@@ -171,7 +181,7 @@ function trackErrorEntry(tracker, entry) {
   }
 
   if (entry.timestamp) {
-    const hour = getHourBucket(entry.timestamp);
+    const hour = entryHour(entry);
     incrementTimelineBucket(tracker.timeline, hour, {
       total: 1,
       ERROR: entry.level === 'ERROR' ? 1 : 0,
@@ -198,7 +208,7 @@ function trackRequestEntry(tracker, entry) {
   }
 
   if (entry.timestamp) {
-    const hour = getHourBucket(entry.timestamp);
+    const hour = entryHour(entry);
     incrementTimelineBucket(tracker.timeline, hour, {
       requests: 1,
       errors: entry.status >= 400 ? 1 : 0,
@@ -230,7 +240,7 @@ function trackCDNEntry(tracker, entry) {
   }
 
   if (entry.timestamp) {
-    const hour = getHourBucket(entry.timestamp);
+    const hour = entryHour(entry);
     incrementTimelineBucket(tracker.timeline, hour, {
       requests: 1,
       errors: entry.status >= 400 ? 1 : 0,
@@ -269,7 +279,7 @@ function trackAccessEntry(tracker, entry) {
   }
 
   if (entry.timestamp) {
-    const hour = getHourBucket(entry.timestamp);
+    const hour = entryHour(entry);
     incrementTimelineBucket(tracker.timeline, hour, {
       requests: 1,
       errors: entry.status >= 400 ? 1 : 0,
@@ -312,7 +322,7 @@ function trackDispatcherEntry(tracker, entry) {
   }
 
   if (entry.timestamp) {
-    const hour = getHourBucket(entry.timestamp);
+    const hour = entryHour(entry);
     incrementTimelineBucket(tracker.timeline, hour, {
       total: 1,
       requests: entry.url ? 1 : 0,
@@ -366,7 +376,7 @@ function trackHttpdErrorEntry(tracker, entry) {
   }
 
   if (entry.timestamp) {
-    const hour = getHourBucket(entry.timestamp);
+    const hour = entryHour(entry);
     incrementTimelineBucket(tracker.timeline, hour, {
       total: 1,
       ERROR: isError ? 1 : 0,
@@ -640,7 +650,12 @@ function buildBatchEventMatcher(filters = {}) {
   const startDate = filters.startDate || filters.from || '';
   const endDate = filters.endDate || filters.to || '';
   const pkg = Array.isArray(filters.package) ? filters.package : (filters.package ? [filters.package] : []);
-  const hourOfDay = String(filters.hourOfDay || '').trim();
+  /* 0 is a real hour, so presence is tested against the raw value: `hourOfDay &&`
+     treated 0 as "no filter" and returned every row. The canonical bucket and
+     the dashboard both spell the hour zero-padded, so "05" has to mean hour 5. */
+  const hourOfDayRaw = filters.hourOfDay;
+  const hourOfDayPresent = hourOfDayRaw !== undefined && hourOfDayRaw !== null && String(hourOfDayRaw).trim() !== '';
+  const hourOfDay = hourOfDayPresent ? Number(String(hourOfDayRaw).trim()) : null;
   const logType = String(filters.logType || '').trim();
   const sourceFile = String(filters.sourceFile || '').trim();
   const method = String(filters.method || '').trim();
@@ -703,7 +718,10 @@ function buildBatchEventMatcher(filters = {}) {
       });
       if (!matches) return false;
     }
-    if (hourOfDay && String(Number(event.hour?.slice(-2))) !== String(hourOfDay)) return false;
+    if (hourOfDay !== null) {
+      const eventHour = event.hour ? Number(event.hour.slice(-2)) : NaN;
+      if (!Number.isFinite(hourOfDay) || !Number.isFinite(eventHour) || eventHour !== hourOfDay) return false;
+    }
     if (logType && event.logType !== logType) return false;
     if (sourceFile && event.sourceFile !== sourceFile && event.sourceName !== sourceFile) return false;
     if (method && event.method !== method) return false;

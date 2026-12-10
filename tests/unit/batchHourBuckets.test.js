@@ -8,6 +8,7 @@ const ERROR = path.join(FIXTURES, 'author_aemerror.log');
 const DISPATCHER = path.join(FIXTURES, 'dispatcher_aemdispatcher.log');
 const HTTPD_ERROR = path.join(FIXTURES, 'dispatcher_httpderror.log');
 const CDN = path.join(FIXTURES, 'cdn_2026-03-29.log');
+const ACCESS_OFFSET = path.join(FIXTURES, 'access_offset_aemaccess.log');
 
 describe('hourly buckets across timestamp dialects', () => {
   test('every dialect buckets to the same YYYY-MM-DD HH key', () => {
@@ -71,12 +72,40 @@ describe('hourly buckets across timestamp dialects', () => {
     });
   });
 
+  test('an access row carrying a non-UTC offset keys its source timeline on the written clock', async () => {
+    /* parseAccessLine rewrites the stamp to UTC ISO (11:32 +0200 -> 09:32) and
+       keeps the CLF text in rawTimestamp. The merged timeline, the heatmap and
+       the correlation stream read rawTimestamp, but the per-source tracker read
+       the rewritten value: one file reported hour 09 in sources[].timeline and
+       hour 11 in timeline/heatmap for the same row. */
+    const result = await analyzeBatch([ACCESS_OFFSET]);
+
+    const mergedKeys = Object.keys(result.timeline).sort();
+    expect(mergedKeys).toEqual(['2026-03-29 11', '2026-03-29 12']);
+    expect(Object.keys(result.sources[0].timeline).sort()).toEqual(mergedKeys);
+
+    expect(result.sources[0].timeline['2026-03-29 11']).toEqual({ requests: 2, errors: 1, slow: 0 });
+    expect(result.sources[0].timeline['2026-03-29 12']).toEqual({ requests: 1, errors: 0, slow: 0 });
+    expect(result.summary.totalEvents).toBe(3);
+  });
+
   test('the hourOfDay filter matches request and dispatcher events', async () => {
     const all = await collectBatchEvents([REQUEST]);
     expect(all.length).toBe(3);
 
     const atFive = await collectBatchEvents([REQUEST], { hourOfDay: 5 });
     expect(atFive.map(event => event.hour)).toEqual(['2026-03-29 05']);
+
+    /* The bucket key and every client that quotes an hour spell it zero-padded.
+       Comparing the raw string meant "05" matched nothing, and `0` is falsy so
+       hour 0 silently disabled the filter and returned all three rows. */
+    expect((await collectBatchEvents([REQUEST], { hourOfDay: '05' })).map(event => event.hour))
+      .toEqual(['2026-03-29 05']);
+    expect((await collectBatchEvents([REQUEST], { hourOfDay: '00' })).map(event => event.hour))
+      .toEqual(['2026-03-29 00']);
+    expect((await collectBatchEvents([REQUEST], { hourOfDay: 0 })).map(event => event.hour))
+      .toEqual(['2026-03-29 00']);
+    expect((await collectBatchEvents([REQUEST], { hourOfDay: '' })).length).toBe(3);
 
     const atZero = await collectBatchEvents([DISPATCHER], { hourOfDay: 0 });
     expect(atZero.length).toBeGreaterThan(0);
