@@ -6,7 +6,7 @@ const { categorizeError } = require('../categorizer');
 const { groupEntries, groupEntriesStream, getSummaryFromEntries, getSummaryStream, normalizeMessage } = require('../grouper');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
-const { hasExplicitTimezone } = require('../utils/dates');
+const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
 
 /* === Exception Token Regex === */
 
@@ -331,13 +331,12 @@ function buildEntryFilter(filters = {}) {
      AEM logs usually reflect server local time, so we treat filter bounds as local if possible. */
   const parseFilterDate = (dateStr) => {
     if (!dateStr) return null;
-    // If no timezone/Z, append Z to match how we parse log timestamps
-    const normalized = dateStr.includes('T') && !hasExplicitTimezone(dateStr)
-      ? dateStr + 'Z' 
-      : dateStr;
-    const d = new Date(normalized);
-    if (isNaN(d.getTime())) return null;
-    return d;
+    /* Shared helper: honours an explicit offset, reads a zone-less ISO (T- or
+       space-separated) as UTC, and parses RFC-1123. The local copy appended 'Z'
+       only when the text contained a 'T', so "Sun, 05 Apr 2026 00:00:01 GMT"
+       became "...GMTZ" (Invalid Date → bound silently dropped) and
+       "2026-04-05 00:00:01" was read in the host zone. */
+    return parseTimestampAsUtc(dateStr);
   };
 
   const fromDate = parseFilterDate(from);
@@ -362,15 +361,7 @@ function buildEntryFilter(filters = {}) {
     }
 
     // Fallback for ISO format (CDN)
-    const d = new Date(tsStr);
-    if (!isNaN(d.getTime())) {
-      // If no timezone, force UTC
-      if (tsStr.includes('T') && !hasExplicitTimezone(tsStr)) {
-        return new Date(tsStr + 'Z');
-      }
-      return d;
-    }
-    return null;
+    return parseTimestampAsUtc(tsStr);
   }
 
   /* Returns a filter function that tests each log entry against all criteria.

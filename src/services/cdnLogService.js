@@ -4,7 +4,8 @@ const { Worker } = require('worker_threads');
 const { createCDNLogStream } = require('../parser');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
-const { hasExplicitTimezone } = require('../utils/dates');
+const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
+const { getHourBucket } = require('./correlationService');
 
 /* === Core Analysis === */
 
@@ -108,11 +109,14 @@ async function analyzeCDNLogFromStream(stream, filePath, onProgress) {
     /* Build hourly timeline with CDN-specific metrics - track cache hit rate over time
        to identify patterns like cache warming or invalidation events */
     if (entry.timestamp) {
-      const hour = entry.timestamp.substring(0, 13);
-      if (!timeline[hour]) timeline[hour] = { requests: 0, errors: 0, cacheHits: 0 };
-      timeline[hour].requests++;
-      if (entry.status >= 400) timeline[hour].errors++;
-      if (entry.cache === 'HIT') timeline[hour].cacheHits++;
+      // Canonical hourly axis ("YYYY-MM-DD HH"), shared with filter and batch.
+      const hour = getHourBucket(entry.timestamp);
+      if (hour) {
+        if (!timeline[hour]) timeline[hour] = { requests: 0, errors: 0, cacheHits: 0 };
+        timeline[hour].requests++;
+        if (entry.status >= 400) timeline[hour].errors++;
+        if (entry.cache === 'HIT') timeline[hour].cacheHits++;
+      }
     }
 
     if (onProgress && totalRequests % 10000 === 0) {
@@ -205,14 +209,12 @@ function buildCDNFilter(filters = {}) {
   const targetMinTtlb = minTtlb ? Number(minTtlb) : null;
   const targetMaxTtlb = maxTtlb ? Number(maxTtlb) : null;
 
-  /* Pre-normalize date filters to ensure consistent UTC-based comparison */
+  /* Pre-normalize date filters to ensure consistent UTC-based comparison.
+     Shared helper so a zone-less bound is UTC (T- or space-separated) and an
+     RFC-1123 bound is parsed rather than becoming "...GMTZ". */
   const parseFilterDate = (dateStr) => {
     if (!dateStr) return null;
-    const normalized = dateStr.includes('T') && !hasExplicitTimezone(dateStr)
-      ? dateStr + 'Z'
-      : dateStr;
-    const d = new Date(normalized);
-    return isNaN(d.getTime()) ? null : d;
+    return parseTimestampAsUtc(dateStr);
   };
 
   const fromDate = parseFilterDate(from);

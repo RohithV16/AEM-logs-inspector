@@ -28,11 +28,13 @@ A Node.js tool for analyzing Adobe Experience Manager (AEM) logs. Provides both 
 - Analyze local log files from the command line
 - Download and analyze logs from Adobe Cloud Manager
 - Live tail Cloud Manager logs without caching them locally
-- Support for error, request, and CDN log types
+- Support for all six Cloud Manager log types — `aemerror`, `aemrequest`,
+  `aemaccess`, `aemdispatcher`, `httpderror`, `httpdaccess` (see `LOG-TYPES.md`)
 - Automatic log type detection
 - Summary statistics with top repeated errors/warnings
 - Streaming mode for large files (>50MB)
 - Compressed `.gz` file support
+- Cloud Manager log bundles (`.zip`) — every member analysed in one run
 
 ### Web Dashboard
 - Interactive analysis with real-time progress updates
@@ -142,7 +144,7 @@ node src/index.js cloudmanager analyze \
 - `--programId`: Cloud Manager program ID
 - `--environmentId`: Environment ID
 - `--service`: Service name (author, publish, dispatcher)
-- `--logName`: Log name (error, request, access)
+- `--logName`: Log name (`aemerror`, `aemrequest`, `aemaccess`, `aemdispatcher`, `httpderror`, `httpdaccess`)
 - `--outputDir`: Directory to save downloaded logs
 - `--days`: Number of days of logs to download (default: 1)
 - `cloudmanager tail` does not cache logs; it streams entries directly to stdout until stopped
@@ -341,6 +343,7 @@ bundle payload.
 | Constant | Value | Description |
 |----------|-------|-------------|
 | `ALLOWED_LOG_EXTENSIONS` | `.log`, `.txt`, `.gz` | Allowed file types |
+| `ALLOWED_ARCHIVE_EXTENSIONS` | `.zip` | Cloud Manager bundles (expanded before analysis) |
 | `MAX_FILE_SIZE` | 5GB | Maximum file size for analysis |
 | `STREAM_THRESHOLD` | 50MB | File size to trigger streaming mode |
 | `MAX_REGEX_LENGTH` | 100 | Maximum user regex pattern length |

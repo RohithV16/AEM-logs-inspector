@@ -4,7 +4,7 @@ const { Worker } = require('worker_threads');
 const { createDispatcherLogStream, parseDispatcherTimestamp } = require('../parser');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
-const { hasExplicitTimezone } = require('../utils/dates');
+const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
 const { isSafeRegex } = require('../utils/regex');
 
 /* === Core Analysis === */
@@ -401,11 +401,7 @@ function parseToUtcDate(val) {
   }
 
   // ISO or JS format
-  const normalized = str.includes('T') && !hasExplicitTimezone(str)
-    ? str + 'Z'
-    : str;
-  const d = new Date(normalized);
-  return isNaN(d.getTime()) ? null : d;
+  return parseTimestampAsUtc(str);
 }
 
 /**
@@ -488,7 +484,17 @@ function buildDispatcherFilter(filters = {}) {
     }
 
     if (fromDate || toDate) {
-      const entryDate = parseToUtcDate(entry.parsedTimestamp || entry.timestamp);
+      /* parseToUtcDate re-interprets a Date's host-local fields as UTC, so
+         passing a stamp that named its own zone shifted the row by the host
+         offset (the Cloud Manager CLF form carries +0000: on IST the 23:48:06Z
+         row was compared as 05:18:06Z the next day). Trust the instant when the
+         line named a zone; rebuild only for zone-less stamps, where
+         "wall clock == UTC" is the documented convention. */
+      const rawStamp = entry.timestamp || '';
+      const parsed = entry.parsedTimestamp;
+      const entryDate = parsed instanceof Date && !isNaN(parsed.getTime())
+        ? (hasExplicitTimezone(rawStamp) ? parsed : parseToUtcDate(parsed))
+        : parseToUtcDate(rawStamp);
 
       if (entryDate) {
         const entryTime = entryDate.getTime();

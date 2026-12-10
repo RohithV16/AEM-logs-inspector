@@ -111,6 +111,12 @@ function printAnalysisHeader(label) {
   console.log(`Analyzing: ${label}\n`);
 }
 
+/* Latency is null when the log carries no timing column at all. Printing
+   "null ms" (or a fabricated 0) would claim a measurement that never happened. */
+function formatLatency(value) {
+  return value === null || value === undefined ? 'n/a' : `${value} ms`;
+}
+
 function printAnalysisPayload(payload) {
   if (payload.warning) {
     console.log('--- Warning ---');
@@ -159,8 +165,8 @@ function printAnalysisPayload(payload) {
   if (payload.logType === 'access') {
     console.log('--- Summary ---');
     console.log(`Total Requests:    ${payload.summary.totalRequests}`);
-    console.log(`Avg Response Time: ${payload.summary.avgResponseTime} ms`);
-    console.log(`P95 Response Time: ${payload.summary.p95ResponseTime} ms`);
+    console.log(`Avg Response Time: ${formatLatency(payload.summary.avgResponseTime)}`);
+    console.log(`P95 Response Time: ${formatLatency(payload.summary.p95ResponseTime)}`);
     console.log(`Slow Requests:     ${payload.summary.slowRequests}`);
 
     const statuses = Object.entries(payload.statuses || {})
@@ -184,9 +190,9 @@ function printAnalysisPayload(payload) {
   if (payload.logType === 'request') {
     console.log('--- Summary ---');
     console.log(`Total Requests:    ${payload.summary.totalRequests}`);
-    console.log(`Avg Response Time: ${payload.summary.avgResponseTime} ms`);
+    console.log(`Avg Response Time: ${formatLatency(payload.summary.avgResponseTime)}`);
     console.log(`Slow Requests:     ${payload.summary.slowRequests}`);
-    console.log(`P95 Response Time: ${payload.summary.p95ResponseTime} ms`);
+    console.log(`P95 Response Time: ${formatLatency(payload.summary.p95ResponseTime)}`);
     console.log('\n--- Top Request URLs ---');
     payload.results.slice(0, 10).forEach((entry, index) => {
       console.log(`${index + 1}. [${entry.count}x] ${entry.url}`);
@@ -338,6 +344,8 @@ async function runCloudManagerAnalysis(flags) {
 async function runCloudManagerTail(flags) {
   ensureCloudManagerTailFlags(flags);
 
+  let failed = false;
+
   await new Promise((resolve) => {
     const handleSigint = () => {
       session.stop();
@@ -362,6 +370,7 @@ async function runCloudManagerTail(flags) {
         process.stdout.write(`${formatTailEntry(entry)}\n`);
       },
       onError: (error) => {
+        failed = true;
         process.stderr.write(`Error: ${error.message}\n`);
       },
       onStopped: () => {
@@ -373,6 +382,12 @@ async function runCloudManagerTail(flags) {
     process.once('SIGINT', handleSigint);
     session.start();
   });
+
+  /* A dead tail must not exit 0. `onStopped` fires for success and failure
+     alike, so every way a tail can die (aio missing, aio exiting non-zero,
+     auth or environment errors) printed "Error: …" and still returned 0 —
+     a wrapper or a CI job could not tell a failed tail from a healthy one. */
+  if (failed) process.exitCode = 1;
 }
 
 async function run() {

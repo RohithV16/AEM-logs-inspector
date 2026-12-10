@@ -5,6 +5,7 @@ const { createRequestLogStream } = require('../parser');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
 const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
+const { getHourBucket } = require('./correlationService');
 
 /* === Core Analysis === */
 
@@ -107,12 +108,18 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
       urls[urlKey] = (urls[urlKey] || 0) + 1;
     }
 
-    if (entry.timestamp) {
-      const hour = entry.timestamp.substring(0, 14);
-      if (!timeline[hour]) timeline[hour] = { requests: 0, errors: 0, slow: 0 };
-      timeline[hour].requests++;
-      if (entry.status >= 400) timeline[hour].errors++;
-      if (Number(entry.responseTime || 0) > 1000) timeline[hour].slow++;
+    if (entry.timestamp || entry.rawTimestamp) {
+      // Canonical hourly axis, the same function the batch and filter paths use.
+      // Slicing 14 characters was correct for raw CLF ("29/Mar/2026:00") but the
+      // parser now emits ISO, so it produced "2026-03-29T00:" — a key nothing
+      // else in the API emitted.
+      const hour = getHourBucket(entry.rawTimestamp || entry.timestamp);
+      if (hour) {
+        if (!timeline[hour]) timeline[hour] = { requests: 0, errors: 0, slow: 0 };
+        timeline[hour].requests++;
+        if (entry.status >= 400) timeline[hour].errors++;
+        if (Number(entry.responseTime || 0) > 1000) timeline[hour].slow++;
+      }
     }
 
     if (onProgress && totalRequests % 10000 === 0) {
@@ -130,11 +137,13 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
      and reports p95 as the maximum for any file with <= 20 timed records. */
   responseTimes.sort((a, b) => a - b);
   const nearestRank = (sorted, p) => {
-    if (!sorted.length) return 0;
+    // No timed record means "not measured": null, not a measured 0 ms. A log
+    // without a duration column used to report p50 0 next to real rows.
+    if (!sorted.length) return null;
     const rank = Math.ceil(p * sorted.length) - 1;
     return sorted[Math.min(Math.max(rank, 0), sorted.length - 1)];
   };
-  const avgResponseTime = responseTimes.length > 0 ? Math.round(totalResponseTime / responseTimes.length) : 0;
+  const avgResponseTime = responseTimes.length > 0 ? Math.round(totalResponseTime / responseTimes.length) : null;
   const p50 = nearestRank(responseTimes, 0.5);
   const p95 = nearestRank(responseTimes, 0.95);
   const p99 = nearestRank(responseTimes, 0.99);
@@ -196,14 +205,13 @@ function buildRequestFilter(filters = {}) {
   const targetMinTime = minTime ? Number(minTime) : null;
   const targetMaxTime = maxTime ? Number(maxTime) : null;
 
-  /* Pre-normalize date filters to ensure consistent UTC-based comparison */
+  /* Pre-normalize date filters to ensure consistent UTC-based comparison.
+     Delegate to the shared helper: a zone-less bound means UTC whether it is
+     "T" or space separated, and an RFC-1123 bound is parsed instead of being
+     mangled into "...GMTZ" (which silently dropped the bound). */
   const parseFilterDate = (dateStr) => {
     if (!dateStr) return null;
-    const normalized = dateStr.includes('T') && !hasExplicitTimezone(dateStr)
-      ? dateStr + 'Z'
-      : dateStr;
-    const d = new Date(normalized);
-    return isNaN(d.getTime()) ? null : d;
+    return parseTimestampAsUtc(dateStr);
   };
 
   const parseLogDate = (timestamp) => {

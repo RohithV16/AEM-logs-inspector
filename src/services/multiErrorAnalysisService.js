@@ -44,6 +44,7 @@ function createEmptyTypeStats() {
     methods: {},
     statuses: {},
     pods: {},
+    clientIps: {},
     cacheStatuses: {},
     countries: {},
     pops: {},
@@ -81,14 +82,21 @@ function collectTypeStats(stats, event) {
   incrementBucket(stats.logTypes, event.logType);
   incrementBucket(stats.sourceFiles, event.sourceName || event.sourceFile);
 
-  if (event.logType === 'request' || event.logType === 'cdn') {
+  /* Access logs are request records: /api/analyze/batch counts them through
+     trackAccessEntry, so /api/filter/batch has to as well. Leaving 'access' out
+     made the filtered view report totalRequests 0 for a batch of access rows
+     and the access filter panel come back empty. */
+  if (event.logType === 'request' || event.logType === 'access' || event.logType === 'cdn') {
     stats.totalRequests++;
     incrementBucket(stats.methods, event.method);
     incrementBucket(stats.statuses, event.status);
+    if (event.logType === 'access') {
+      incrementBucket(stats.clientIps, event.clientIp);
+    }
   }
 
-  if (event.logType === 'request') {
-    incrementBucket(stats.pods, event.thread);
+  if (event.logType === 'request' || event.logType === 'access') {
+    incrementBucket(stats.pods, event.thread || event.pod);
   }
 
   if (event.logType === 'cdn') {
@@ -120,15 +128,21 @@ function collectTypeStats(stats, event) {
         incrementBucket(stats.categories, categorizeError(message, event.logger || ''));
       }
     }
-  } else if (event.status >= 400) {
-    stats.totalErrors++;
+  } else if (event.logType === 'dispatcher' || event.logType === 'httpderror') {
+    // Log-level severity, the same definition the per-source trackers use.
+    const level = String(event.level || '').toUpperCase();
+    if (['ERROR', 'CRIT', 'ALERT', 'EMERG'].includes(level)) stats.totalErrors++;
+    else if (level === 'WARN') stats.totalWarnings++;
   }
+  /* An HTTP status is not a log error. Deriving totalErrors from status >= 400
+     here made /api/filter/batch invent errors for an access batch that
+     /api/analyze/batch reported as 0 (4xx/5xx already show in the timeline). */
 
   const bucket = getTimelineBucket(stats.timeline, event.hour || (event.timestamp ? event.timestamp.substring(0, 13) : ''));
   if (!bucket) return;
 
   bucket.total++;
-  if (event.logType === 'request' || event.logType === 'cdn') {
+  if (event.logType === 'request' || event.logType === 'access' || event.logType === 'cdn') {
     bucket.requests++;
     if (event.status >= 400) bucket.errors++;
     if (event.logType === 'cdn' && (event.cache === 'HIT' || event.cache === 'TCP_HIT')) {
@@ -154,10 +168,11 @@ function finalizeTypeStats(stats, batchLogType, baseSummary = {}) {
     categories: Object.keys(stats.categories || {}).sort()
   };
 
-  if (batchLogType === 'request') {
+  if (batchLogType === 'request' || batchLogType === 'access') {
     response.methods = stats.methods;
     response.statuses = stats.statuses;
     response.pods = stats.pods;
+    if (batchLogType === 'access') response.clientIps = stats.clientIps;
     response.summary = {
       ...baseSummary,
       totalRequests: stats.totalRequests
@@ -182,6 +197,7 @@ function finalizeTypeStats(stats, batchLogType, baseSummary = {}) {
     response.methods = stats.methods;
     response.statuses = stats.statuses;
     response.pods = stats.pods;
+    response.clientIps = stats.clientIps;
     response.cacheStatuses = stats.cacheStatuses;
     response.countries = stats.countries;
     response.pops = stats.pops;
@@ -233,6 +249,8 @@ function buildBatchFiltersFromBody(body = {}) {
     pod,
     minResponseTime,
     maxResponseTime,
+    minTime,
+    maxTime,
     cache,
     clientCountry,
     country,
@@ -264,8 +282,10 @@ function buildBatchFiltersFromBody(body = {}) {
     method,
     status: httpStatus || status,
     pod,
-    minResponseTime,
-    maxResponseTime,
+    // The export reads minTime/maxTime at the top level; accepting the same
+    // aliases here keeps the table, the filtered summary and the CSV in step.
+    minResponseTime: minResponseTime ?? minTime,
+    maxResponseTime: maxResponseTime ?? maxTime,
     cache,
     country: clientCountry || country,
     pop,

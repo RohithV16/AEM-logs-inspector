@@ -33,7 +33,7 @@ const LOG_PATTERN_HTTP = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[([^\
  * `…T00:00:00.123Z`, but the JDK's ISO_OFFSET_DATE_TIME (and therefore the same
  * line in a configured log pattern) gives `…T00:00:00.123+05:30` or `…T00:00:00Z`.
  */
-const ISO_TIMESTAMP_PATTERN = '(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:?\\d{2}))';
+const ISO_TIMESTAMP_PATTERN = '(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:?\\d{2})?)';
 const LOG_PATTERN_ISO = new RegExp(`^${ISO_TIMESTAMP_PATTERN}\\s+\\*(\\w+)\\*\\s+([a-zA-Z][a-zA-Z0-9_.<>$]*)?\\s*(.+)$`);
 
 /* === Request, Access, Dispatcher, and HTTPD Patterns === */
@@ -356,7 +356,7 @@ function detectLogFamilyFromLine(line) {
   return null;
 }
 
-function buildUnsupportedSignature(filePath, sampleLines = [], detectedBy = 'content', reason = '') {
+function buildUnsupportedSignature(filePath, sampleLines = [], detectedBy = 'content', reason = '', meta = {}) {
   return {
     logType: 'unknown',
     logFamily: 'unknown',
@@ -364,9 +364,12 @@ function buildUnsupportedSignature(filePath, sampleLines = [], detectedBy = 'con
     unsupportedReason: reason || 'Unknown log format. The file does not match any supported parser yet.',
     detectedBy,
     sampleLines: sampleLines.slice(0, MAX_SIGNATURE_SAMPLE_LINES),
-    matchedLines: 0,
-    consideredLines: sampleLines.length,
-    matchRatio: 0,
+    // The evidence has to agree with the reason: "only 1 of 5 sampled lines
+    // matched" used to come with matchedLines 0 / consideredLines 3, because the
+    // sample was truncated to 3 lines before the counts were built.
+    matchedLines: meta.matchedLines || 0,
+    consideredLines: meta.consideredLines !== undefined ? meta.consideredLines : sampleLines.length,
+    matchRatio: meta.matchRatio || 0,
     warning: '',
     fileName: String(filePath || '').split('/').pop() || String(filePath || '')
   };
@@ -591,7 +594,8 @@ async function detectLogSignature(filePath) {
       filePath,
       sampleLines,
       'content',
-      `Unknown log format: only ${bestMatches} of ${considered} sampled lines matched the ${bestType} parser.`
+      `Unknown log format: only ${bestMatches} of ${considered} sampled lines matched the ${bestType} parser.`,
+      baseMeta
     );
   }
 
@@ -600,7 +604,8 @@ async function detectLogSignature(filePath) {
     filePath,
     sampleLines,
     'content',
-    `Unknown log format: no supported parser matched any of the ${considered} sampled line(s).${nameHint}`
+    `Unknown log format: no supported parser matched any of the ${considered} sampled line(s).${nameHint}`,
+    { ...baseMeta, matchedLines: 0, matchRatio: 0 }
   );
 }
 
@@ -747,8 +752,13 @@ function getFileSize(filePath) {
  * by 1000x (a 12 ms request showed as 12,000 ms).
  */
 function normalizeAccessDuration(value, unit) {
+  /* No duration field means "unknown", not "0 ms". Returning 0 put every
+     untimed CLF record into the latency sample as a fabricated zero, which
+     dragged the average and p50 down and let a file with no timing column
+     report "0 ms" as if it had measured one. */
+  if (value === undefined || value === null || value === '') return null;
   const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return 0;
+  if (!Number.isFinite(numeric)) return null;
   if (unit === 'us') return Math.round((numeric / 1000) * 1000) / 1000;
   if (unit === 's') return numeric * 1000;
   return numeric;

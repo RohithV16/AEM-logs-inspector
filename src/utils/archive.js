@@ -212,7 +212,15 @@ function extractArchive(archivePath) {
     // run of the same archive into a silent empty bundle instead of the error.
     if (Array.isArray(marker.files) && marker.files.length > 0) {
       const existing = marker.files.filter(file => fs.existsSync(file));
-      if (existing.length === marker.files.length) return existing;
+      if (existing.length === marker.files.length) {
+        // Replay the members that failed to decompress, so a cached run reports
+        // the same "N analysed, M failed" as the first run.
+        Object.defineProperty(existing, 'failures', {
+          value: Array.isArray(marker.failures) ? marker.failures : [],
+          enumerable: false
+        });
+        return existing;
+      }
     }
   } catch (error) {
     // No usable marker: extract again.
@@ -223,6 +231,7 @@ function extractArchive(archivePath) {
   fs.mkdirSync(targetDir, { recursive: true });
 
   const extracted = [];
+  const failures = [];
   let totalBytes = 0;
 
   for (const entry of entries) {
@@ -243,16 +252,38 @@ function extractArchive(archivePath) {
       ? path.join(targetDir, `${path.basename(fileName, path.extname(fileName))}-${extracted.length}${path.extname(fileName)}`)
       : target;
 
-    fs.writeFileSync(uniqueTarget, readEntryData(buffer, entry));
+    /* One unreadable member must not abort the bundle. An unsupported
+       compression method or corrupt deflate used to throw out of the whole
+       archive: the other members were never analysed, the caller saw a raw zlib
+       message instead of "N analysed, M failed", and the partial cache left
+       behind (no marker) made the next run extract those members again as
+       "name-0.log". */
+    let data;
+    try {
+      data = readEntryData(buffer, entry);
+    } catch (error) {
+      failures.push({ name: fileName, reason: error.message });
+      continue;
+    }
+
+    fs.writeFileSync(uniqueTarget, data);
     extracted.push(uniqueTarget);
   }
 
   if (!extracted.length) {
+    // Keep the plain message when nothing matched the archive filters; mention
+    // the cause when members existed but none could be decompressed.
+    if (failures.length) {
+      throw new Error(`The archive contains no readable .log, .txt or .gz files. First failure: ${failures[0].reason}`);
+    }
     throw new Error('The archive contains no .log, .txt or .gz files.');
   }
 
-  fs.writeFileSync(markerPath, JSON.stringify({ archive: resolved, files: extracted }, null, 2));
+  fs.writeFileSync(markerPath, JSON.stringify({ archive: resolved, files: extracted, failures }, null, 2));
 
+  /* Carry the per-member failures so the bundle report can list them. Kept
+     non-enumerable: the array is still the plain list of paths callers expect. */
+  Object.defineProperty(extracted, 'failures', { value: failures, enumerable: false });
   return extracted;
 }
 

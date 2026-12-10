@@ -5,7 +5,7 @@ const { createHttpdErrorLogStream, parseHttpdErrorTimestamp } = require('../pars
 const { normalizeMessage } = require('../grouper');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
-const { hasExplicitTimezone } = require('../utils/dates');
+const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
 const { isSafeRegex } = require('../utils/regex');
 
 /* === Core Analysis === */
@@ -330,11 +330,7 @@ function parseToUtcDate(val) {
   }
 
   // ISO or JS format
-  const normalized = str.includes('T') && !hasExplicitTimezone(str)
-    ? str + 'Z'
-    : str;
-  const d = new Date(normalized);
-  return isNaN(d.getTime()) ? null : d;
+  return parseTimestampAsUtc(str);
 }
 
 /**

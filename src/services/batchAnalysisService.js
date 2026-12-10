@@ -11,6 +11,7 @@ const {
 const { listLogTypes } = require('../logTypes');
 const { resolveAnalysisTargets } = require('../utils/files');
 const { buildAdvancedMatcher } = require('./searchBuilder');
+const { parseTimestampAsUtc } = require('../utils/dates');
 const { buildCorrelationData, normalizeCorrelationEvent, getTimestampValue, getHourBucket, buildFilterOptionsFromStats } = require('./correlationService');
 const { normalizeMessage } = require('../grouper');
 const { extractExceptionNames } = require('./errorLogService');
@@ -58,6 +59,13 @@ function createSourceTracker(filePath, logType) {
     totalErrors: 0,
     totalWarnings: 0,
     totalRequests: 0,
+    // Access latency accumulates per source. Without these a batch had no
+    // latency at all: the same access file reported avg/p95 through
+    // /api/analyze and nothing through /api/analyze/batch.
+    totalResponseTime: 0,
+    responseTimes: [],
+    slowRequests: 0,
+    totalBytes: 0,
     uniqueErrorMessages: new Set(),
     uniqueWarningMessages: new Set(),
     groupedErrors: {},
@@ -106,6 +114,15 @@ function incrementTimelineBucket(timeline, hour, fields) {
   Object.entries(fields).forEach(([key, value]) => {
     timeline[hour][key] = (timeline[hour][key] || 0) + value;
   });
+}
+
+/* Nearest-rank percentile: the p-th percentile is the ceil(p*n)-th smallest
+   value. Math.floor(n*p) reports p95 as the maximum for any file with <= 20
+   timed records. Shared with requestLogService's definition on purpose. */
+function nearestRank(sorted, p) {
+  if (!sorted.length) return null;
+  const rank = Math.ceil(p * sorted.length) - 1;
+  return sorted[Math.min(Math.max(rank, 0), sorted.length - 1)];
 }
 
 function trackErrorEntry(tracker, entry) {
@@ -239,6 +256,18 @@ function trackAccessEntry(tracker, entry) {
     tracker.urls[urlKey] = (tracker.urls[urlKey] || 0) + 1;
   }
 
+  /* Latency and size belong to the record, not to its status, and a record with
+     no timing column must not contribute a sample — counting it as 0 ms made a
+     file without timings report "0 ms p50" as if it had measured one. */
+  if (Number.isFinite(entry.responseTime)) {
+    tracker.responseTimes.push(entry.responseTime);
+    tracker.totalResponseTime += entry.responseTime;
+    if (entry.responseTime > 1000) tracker.slowRequests++;
+  }
+  if (Number.isFinite(Number(entry.bytes)) && Number(entry.bytes) > 0) {
+    tracker.totalBytes += Number(entry.bytes);
+  }
+
   if (entry.timestamp) {
     const hour = getHourBucket(entry.timestamp);
     incrementTimelineBucket(tracker.timeline, hour, {
@@ -356,19 +385,34 @@ function trackSourceEntry(tracker, entry) {
 }
 
 function createSourceSummary(tracker) {
+  const summary = {
+    totalErrors: tracker.totalErrors,
+    totalWarnings: tracker.totalWarnings,
+    totalRequests: tracker.totalRequests,
+    uniqueErrors: tracker.uniqueErrorMessages.size,
+    uniqueWarnings: tracker.uniqueWarningMessages.size,
+    totalEvents: tracker.matchedEvents
+  };
+
+  // Access logs answer the same questions as the single-file view: latency
+  // distribution and transfer size. Absent timing stays null instead of 0 so a
+  // file without a timing column is not reported as "0 ms".
+  if (tracker.logType === 'access') {
+    const sorted = [...tracker.responseTimes].sort((a, b) => a - b);
+    summary.avgResponseTime = sorted.length ? Math.round(tracker.totalResponseTime / sorted.length) : null;
+    summary.p50ResponseTime = nearestRank(sorted, 0.5);
+    summary.p95ResponseTime = nearestRank(sorted, 0.95);
+    summary.p99ResponseTime = nearestRank(sorted, 0.99);
+    summary.slowRequests = tracker.slowRequests;
+    summary.totalBytes = tracker.totalBytes;
+  }
+
   return {
     filePath: tracker.filePath,
     fileName: tracker.fileName,
     logType: tracker.logType,
     eventCount: tracker.matchedEvents,
-    summary: {
-      totalErrors: tracker.totalErrors,
-      totalWarnings: tracker.totalWarnings,
-      totalRequests: tracker.totalRequests,
-      uniqueErrors: tracker.uniqueErrorMessages.size,
-      uniqueWarnings: tracker.uniqueWarningMessages.size,
-      totalEvents: tracker.matchedEvents
-    },
+    summary,
     topResults: Object.values(tracker.groupedErrors)
       .sort((a, b) => b.count - a.count)
       .slice(0, 5),
@@ -507,12 +551,13 @@ function finalizeMergedErrorStats(stats) {
 }
 
 function buildSearchText(event) {
+  // Deliberately excludes sourceName/sourceFile: a batch search for a fragment
+  // that only occurs in a file name returned every event of that file (and the
+  // export repeated them), while the single-file endpoint searches content.
   return [
     event.timestamp,
     event.severity,
     event.logType,
-    event.sourceName,
-    event.sourceFile,
     event.title,
     event.message,
     event.logger,
@@ -577,6 +622,9 @@ function buildBatchEventMatcher(filters = {}) {
     ? Number(filters.status)
     : null;
   const pod = String(filters.pod || '').trim();
+  const clientIp = String(filters.clientIp || '').trim();
+  const farm = String(filters.farm || '').trim();
+  const filterAction = String(filters.filterAction || '').trim();
   const cache = String(filters.cache || '').trim();
   const country = String(filters.country || '').trim();
   const pop = String(filters.pop || '').trim();
@@ -593,12 +641,15 @@ function buildBatchEventMatcher(filters = {}) {
     const eventLevel = String(event.level || event.severity || '').toUpperCase();
     if (level && level !== 'ALL' && eventLevel !== level) return false;
     if (startDate) {
-      const startValue = new Date(startDate).getTime();
-      if (!Number.isNaN(startValue) && getTimestampValue(event.timestamp) < startValue) return false;
+      // Zone-less ISO is UTC everywhere else in the pipeline, and the dashboard
+      // sends exactly that shape ("YYYY-MM-DDTHH:mm"). Reading it with new Date
+      // made the bound host-local, so batch/export disagreed with /api/filter.
+      const start = parseTimestampAsUtc(startDate);
+      if (start && getTimestampValue(event.timestamp) < start.getTime()) return false;
     }
     if (endDate) {
-      const endValue = new Date(endDate).getTime();
-      if (!Number.isNaN(endValue) && getTimestampValue(event.timestamp) > endValue) return false;
+      const end = parseTimestampAsUtc(endDate);
+      if (end && getTimestampValue(event.timestamp) > end.getTime()) return false;
     }
     if (!matchesFilterText(event.logger, logger)) return false;
     if (!matchesFilterText(event.thread, thread)) return false;
@@ -631,7 +682,16 @@ function buildBatchEventMatcher(filters = {}) {
     if (sourceFile && event.sourceFile !== sourceFile && event.sourceName !== sourceFile) return false;
     if (method && event.method !== method) return false;
     if (status !== null && Number(event.status) !== status) return false;
-    if (pod && event.instanceId !== pod && event.thread !== pod) return false;
+    /* filterOptions publishes pods from tracker.pods, keyed on
+       entry.pod/instanceId, but normalizeCorrelationEvent stores the value as
+       `pod` and never sets instanceId — comparing the latter emptied the batch
+       table and the export for every pod chip the summary advertised. */
+    if (pod && event.pod !== pod && event.thread !== pod && event.instanceId !== pod) return false;
+    // The registry publishes these as chips; without a matcher branch selecting
+    // one changed nothing.
+    if (clientIp && event.clientIp !== clientIp) return false;
+    if (farm && event.farm !== farm) return false;
+    if (filterAction && String(event.filterAction || event.action || '').toUpperCase() !== filterAction.toUpperCase()) return false;
     if (cache && event.cache !== cache) return false;
     if (country && event.clientCountry !== country) return false;
     if (pop && event.pop !== pop) return false;
@@ -662,14 +722,14 @@ async function* createNormalizedEventIterator(filePath, logType, options = {}) {
 
   for await (const entry of createEntryStream(filePath, logType)) {
     const normalized = normalizeCorrelationEvent(entry, { filePath, logType });
-    const event = compact ? stripHeavyFields(normalized) : normalized;
 
-    // Track only the entries the matcher keeps. Counting before the matcher made
-    // every summary aggregate describe the unfiltered file: an advanced rule that
-    // kept nothing still reported "2 errors / 1 warning / 2 requests" next to
-    // totalEvents 0 and byType.events 0, so the dashboard showed errors for a
-    // batch whose event list was empty.
-    if (!matcher(event)) continue;
+    /* Match before stripping: the exception and free-text filters read
+       stackTrace, and compact mode blanked it first, so an error-only batch
+       reported 0 events for an exception search while the table and the export
+       returned the matching row. */
+    if (!matcher(normalized)) continue;
+
+    const event = compact ? stripHeavyFields(normalized) : normalized;
 
     if (tracker) {
       trackSourceEntry(tracker, entry);
@@ -871,6 +931,7 @@ async function analyzeBatch(input, filters = {}, onProgress) {
   }, {});
   const uniqueErrors = new Set();
   const uniqueWarnings = new Set();
+  const accessSamples = [];
 
   let summary = {
     totalFiles,
@@ -884,19 +945,37 @@ async function analyzeBatch(input, filters = {}, onProgress) {
 
   contexts.forEach((context) => {
     const tracker = context.tracker;
-    const typeBucket = byType[tracker.logType];
-    if (typeBucket) {
-      typeBucket.files++;
-      typeBucket.events += tracker.matchedEvents;
-    }
+    // A file detection reports as "unknown" has no registry bucket; keeping the
+    // pre-seeded map meant sum(byType.files) silently missed it while totalFiles
+    // counted it.
+    const typeBucket = byType[tracker.logType] || (byType[tracker.logType] = { files: 0, events: 0 });
+    typeBucket.files++;
+    typeBucket.events += tracker.matchedEvents;
 
     summary.totalErrors += tracker.totalErrors;
     summary.totalWarnings += tracker.totalWarnings;
     summary.totalRequests += tracker.totalRequests;
 
+    if (tracker.logType === 'access') {
+      accessSamples.push(...tracker.responseTimes);
+      summary.totalBytes = (summary.totalBytes || 0) + tracker.totalBytes;
+      summary.slowRequests = (summary.slowRequests || 0) + tracker.slowRequests;
+    }
+
     tracker.uniqueErrorMessages.forEach(message => uniqueErrors.add(message));
     tracker.uniqueWarningMessages.forEach(message => uniqueWarnings.add(message));
   });
+
+  // Merged latency across every access source, same fields and same percentile
+  // definition as the single-file view.
+  if (contexts.some(context => context.tracker.logType === 'access')) {
+    const sorted = [...accessSamples].sort((a, b) => a - b);
+    const totalTime = sorted.reduce((sum, value) => sum + value, 0);
+    summary.avgResponseTime = sorted.length ? Math.round(totalTime / sorted.length) : null;
+    summary.p50ResponseTime = nearestRank(sorted, 0.5);
+    summary.p95ResponseTime = nearestRank(sorted, 0.95);
+    summary.p99ResponseTime = nearestRank(sorted, 0.99);
+  }
 
   summary.uniqueErrors = uniqueErrors.size;
   summary.uniqueWarnings = uniqueWarnings.size;

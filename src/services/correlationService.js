@@ -14,11 +14,23 @@ function getTimestampValue(timestamp) {
     parsed = new Date(`${yyyy}-${mm}-${dd}T${hh}:${min}:${sec}.${ms}Z`);
   }
 
-  const requestMatch = !parsed && timestamp.match(/^(\d{2})\/(\w{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-]\d{4})$/);
+  const requestMatch = !parsed && timestamp.match(/^(\d{1,2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2})(?:[.,](\d+))?\s*(Z|[+-]\d{2}:?\d{2})?$/);
   if (requestMatch) {
-    const [, dd, mon, yyyy, hh, min, sec, tz] = requestMatch;
-    const months = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06', Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
-    parsed = new Date(`${yyyy}-${months[mon]}-${dd}T${hh}:${min}:${sec}${tz.slice(0, 3)}:${tz.slice(3)}`);
+    const [, dd, mon, yyyy, hh, min, sec, frac, tz] = requestMatch;
+    const month = monthNumber(mon);
+    // Cloud Manager writes the dispatcher timestamp without a zone
+    // ("29/Nov/2022:07:35:17"); the shape used to require " +HHMM", so those
+    // rows fell through to the ISO fallback, resolved to epoch 0, sorted to
+    // 1970 and were dropped by every from-bound while getHourBucket bucketed
+    // them correctly at 2022. Zone-less CLF is read as UTC, like zone-less ISO.
+    if (month) {
+      const ms = frac ? `.${String(frac).slice(0, 3).padEnd(3, '0')}` : '';
+      let zone = 'Z';
+      if (tz && tz !== 'Z') {
+        zone = /^[+-]\d{4}$/.test(tz) ? `${tz.slice(0, 3)}:${tz.slice(3)}` : tz;
+      }
+      parsed = new Date(`${yyyy}-${month}-${dd.padStart(2, '0')}T${hh}:${min}:${sec}${ms}${zone}`);
+    }
   }
 
   // Dispatcher / Apache error timestamps: "Sun Mar 29 00:00:00 2026" and the
@@ -51,6 +63,13 @@ const BUCKET_MONTHS = {
 
 function pad2(value) {
   return String(value).padStart(2, '0');
+}
+
+/** "Mar"/"mar"/"MAR" -> "03"; null for anything that is not a month name. */
+function monthNumber(name) {
+  if (!name) return null;
+  const key = String(name).slice(0, 1).toUpperCase() + String(name).slice(1, 3).toLowerCase();
+  return BUCKET_MONTHS[key] || null;
 }
 
 /**
@@ -139,12 +158,17 @@ function normalizeCorrelationEvent(entry, meta = {}) {
   const sourceFile = meta.sourceFile || meta.filePath || entry.sourceFile || '';
   const sourceName = path.basename(sourceFile);
   const timestamp = entry.timestamp || '';
+  // parseAccessLine rewrites the stamp to UTC ISO and keeps the original text in
+  // rawTimestamp. The hourly axis is defined by the wall clock written in the
+  // line, so an access row keyed from the rewritten text landed on a different
+  // hour than the identical record in a request log.
+  const bucketSource = entry.rawTimestamp || timestamp;
   const severity = getSeverityForEntry(entry, logType);
   const title = getTitleForEntry(entry, logType);
 
   return {
     timestamp,
-    hour: getHourBucket(timestamp),
+    hour: getHourBucket(bucketSource),
     severity,
     logType,
     sourceFile,
@@ -271,11 +295,16 @@ function buildCorrelationTimeline(events) {
     hourOfDaySeverity,
     incidents: incidents.map(incident => ({
       ...incident,
-      sources: Object.entries(incident.sources).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+    sources: Object.entries(incident.sources).map(([file, count]) => ({ name: path.basename(file), file, count })).sort((a, b) => b.count - a.count),
       severities: Object.entries(incident.severities).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
       logTypes: Object.entries(incident.logTypes).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count)
     }))
   };
+}
+
+/** The incident source bucket is the file path, not the basename. */
+function incidentSourceKey(event) {
+  return event.sourceFile || event.sourceName || '';
 }
 
 function createIncident(event) {
@@ -285,7 +314,10 @@ function createIncident(event) {
     firstEvent: event,
     lastEvent: event,
     total: 1,
-    sources: event.sourceName ? { [event.sourceName]: 1 } : {},
+    // Keyed on the full path: two files with the same basename (author/aemerror.log
+    // and publish/aemerror.log) collapsed into one entry, so an incident reported
+    // one source for events that came from two.
+    sources: incidentSourceKey(event) ? { [incidentSourceKey(event)]: 1 } : {},
     severities: { [event.severity]: 1 },
     logTypes: { [event.logType]: 1 },
     events: [event]
@@ -298,8 +330,9 @@ function appendIncidentEvent(incident, event) {
   incident.total++;
   incident.events.push(event);
 
-  if (event.sourceName) {
-    incident.sources[event.sourceName] = (incident.sources[event.sourceName] || 0) + 1;
+  const sourceKey = incidentSourceKey(event);
+  if (sourceKey) {
+    incident.sources[sourceKey] = (incident.sources[sourceKey] || 0) + 1;
   }
   incident.severities[event.severity] = (incident.severities[event.severity] || 0) + 1;
   incident.logTypes[event.logType] = (incident.logTypes[event.logType] || 0) + 1;

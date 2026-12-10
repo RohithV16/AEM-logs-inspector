@@ -15,6 +15,7 @@ const { buildCDNFilter: buildCDNFilterSvc } = require('../services/cdnLogService
 const { buildDispatcherFilter, analyzeDispatcherLogFromStream } = require('../services/dispatcherLogService');
 const { buildHttpdErrorFilter, analyzeHttpdErrorLogFromStream } = require('../services/httpdErrorLogService');
 const { analyzeEntries, getSummaryFromEntries, getTimelineData, filterAndAnalyzeStream, buildErrorFilterStats, getTrendComparison } = require('../analyzer');
+const { getHourBucket } = require('../services/correlationService');
 const { validateFilePath, sanitizeErrorMessage, shouldUseStream } = require('../utils/files');
 const { MAX_FILE_SIZE } = require('../utils/constants');
 const { isSafeRegex } = require('../utils/regex');
@@ -88,8 +89,11 @@ function createFilterRouter() {
         const methods = {};
         const statuses = {};
         const pods = {};
+        const clientIps = {};
         let totalRequests = 0;
         let totalResponseTime = 0;
+        let totalBytes = 0;
+        let slowRequests = 0;
         const responseTimes = [];
         const timeline = {};
         
@@ -106,32 +110,60 @@ function createFilterRouter() {
              on the status both dropped those durations and divided by a zero
              length, so the filtered summary reported null while /api/analyze
              reported the real average for the same file. */
-          if (typeof entry.responseTime === 'number' && !isNaN(entry.responseTime)) {
+          if (Number.isFinite(entry.responseTime)) {
             responseTimes.push(entry.responseTime);
             totalResponseTime += entry.responseTime;
+            if (entry.responseTime > 1000) slowRequests++;
           }
+          if (Number.isFinite(Number(entry.bytes)) && Number(entry.bytes) > 0) {
+            totalBytes += Number(entry.bytes);
+          }
+          if (entry.clientIp) clientIps[entry.clientIp] = (clientIps[entry.clientIp] || 0) + 1;
           if (entry.pod) pods[entry.pod] = (pods[entry.pod] || 0) + 1;
-          if (entry.timestamp) {
-            const hour = entry.timestamp.substring(0, 13);
-            if (!timeline[hour]) timeline[hour] = { requests: 0, errors: 0 };
-            timeline[hour].requests++;
-            if (entry.status >= 400) timeline[hour].errors++;
+          if (entry.timestamp || entry.rawTimestamp) {
+            /* Canonical hourly axis. Slicing the raw string to 13 characters
+               collapsed hours 00-09 of a CLF stamp into "29/Mar/2026:0", so a
+               two-hour file came back as one merged bucket. */
+            const hour = getHourBucket(entry.rawTimestamp || entry.timestamp);
+            if (hour) {
+              if (!timeline[hour]) timeline[hour] = { requests: 0, errors: 0, slow: 0 };
+              timeline[hour].requests++;
+              if (entry.status >= 400) timeline[hour].errors++;
+              if (Number(entry.responseTime || 0) > 1000) timeline[hour].slow++;
+            }
           }
         }
         
         responseTimes.sort((a, b) => a - b);
+        // Same definition as requestLogService so the filtered view and the full
+        // analysis of one file agree; no samples means "not measured" (null),
+        // not a measured 0 ms.
+        const nearestRank = (sorted, p) => {
+          if (!sorted.length) return null;
+          const rank = Math.ceil(p * sorted.length) - 1;
+          return sorted[Math.min(Math.max(rank, 0), sorted.length - 1)];
+        };
         const avgResponseTime = responseTimes.length > 0
           ? Math.round(totalResponseTime / responseTimes.length)
-          : 0;
+          : null;
         
         return res.json({
           success: true,
           logType,
-          summary: { totalRequests, avgResponseTime },
+          summary: {
+            totalRequests,
+            avgResponseTime,
+            slowRequests,
+            totalBytes,
+            p50ResponseTime: nearestRank(responseTimes, 0.5),
+            p95ResponseTime: nearestRank(responseTimes, 0.95),
+            p99ResponseTime: nearestRank(responseTimes, 0.99)
+          },
           timeline,
           methods,
           statuses,
-          pods
+          pods,
+          clientIps
         });
       }
       
@@ -161,11 +193,13 @@ function createFilterRouter() {
           if (entry.pop) pops[entry.pop] = (pops[entry.pop] || 0) + 1;
           if (entry.host) hosts[entry.host] = (hosts[entry.host] || 0) + 1;
           if (entry.timestamp) {
-            const hour = entry.timestamp.substring(0, 13);
-            if (!timeline[hour]) timeline[hour] = { requests: 0, errors: 0, cacheHits: 0 };
-            timeline[hour].requests++;
-            if (entry.status >= 400) timeline[hour].errors++;
-            if (entry.cache === 'HIT') timeline[hour].cacheHits++;
+            const hour = getHourBucket(entry.timestamp);
+            if (hour) {
+              if (!timeline[hour]) timeline[hour] = { requests: 0, errors: 0, cacheHits: 0 };
+              timeline[hour].requests++;
+              if (entry.status >= 400) timeline[hour].errors++;
+              if (entry.cache === 'HIT') timeline[hour].cacheHits++;
+            }
           }
         }
         

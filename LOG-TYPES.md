@@ -99,16 +99,25 @@ ends in `.gz` — and scores every parser:
    empty AEM error report, and what makes `dispatcher_httperror_*.log` parse as
    `httpderror` instead of `dispatcher` (the alias `httperror` used to fall
    through to the `dispatcher` substring).
-4. A match ratio under `DETECTION_MIN_MATCH_RATIO` (0.6) still parses, but the
-   signature carries a `warning` that reaches the payload, the CLI and the
-   dashboard.
+4. A ratio under `DETECTION_MIN_MATCH_RATIO` (0.6) still parses when the file
+   name agrees with the winning parser — a canonical Cloud Manager name
+   (`author_aemerror_*.log`) outranks weak content, e.g. a mostly-`INFO` file.
+   The signature then carries a `warning` that reaches the payload, the CLI and
+   the dashboard. With no name agreement, the file is **unsupported** and the
+   reason reports the real counts (`only 1 of 5 sampled lines matched the error
+   parser`), which now match `matchedLines`/`consideredLines` in the signature.
 5. Zero matches on a non-empty file is **unsupported**, with the reason
    (including what the file name suggested) and the first three sample lines.
 
+Zone-less ISO stamps (`2026-03-29T00:00:01.123 *ERROR* …`) are a supported AEM
+shape: the zone group is optional in the ISO parser, the raw stamp is kept, and
+every downstream filter reads it as UTC. Before, they matched no family at all
+and were reported as an unknown format.
+
 The signature carries the evidence: `detectedBy`, `matchedLines`,
 `consideredLines`, `matchRatio`, `sampleLines`, `warning`. `buildAnalysisResponse`
-copies it into every payload as `detection`, so "detected but empty" is
-explainable instead of silent.
+copies it into every payload as `detection` (including `warning`), so "detected
+but empty" is explainable instead of silent.
 
 ## 4. Archives (Cloud Manager "Download Logs")
 
@@ -117,8 +126,11 @@ own zlib — no `unzip` binary needed:
 
 - `listEntriesFromBuffer()` parses the end-of-central-directory record (Zip64
   aware) and the central directory.
-- Extraction is bounded: 500 entries, 5 GB per entry, 8 GB total. Unsupported
-  compression methods are skipped, not crashed on.
+- Extraction is bounded: 500 entries, 5 GB per entry, 8 GB total. A member that
+  cannot be decompressed (unsupported method, corrupt deflate) fails **alone**:
+  the other members are still analysed and the bundle reports
+  `N analysed, M failed` plus a warning naming the member. The failure list is
+  stored in the cache marker, so a cached rerun reports the same counts.
 - Every entry is reduced to a basename before writing, so `../../etc/passwd`
   cannot escape the extraction directory.
 - Only `.log`, `.txt` and `.gz` entries are extracted; nested `.gz` stays
@@ -129,8 +141,10 @@ own zlib — no `unzip` binary needed:
 
 `analyzeResolvedLogFile('<bundle>.zip')` analyses every member and returns a
 `bundle` payload: per-file `logType`/`rows`/`warning`, `summary.byType`, merged
-`timeline` and `filterOptions`, concatenated `results` (capped at 2000 rows) and
-a `warnings` array. `resolveAnalysisTargets()` expands archives too, so the
+`timeline` and `filterOptions`, concatenated `results` and a `warnings` array.
+`results` is capped at 2000 rows; when it is, `resultsTruncated` is `true` and
+`warnings` says `Only the first 2000 of 3000 rows are included.` — the summary
+still counts every row. `resolveAnalysisTargets()` expands archives too, so the
 multi-file and batch paths accept a zip directly.
 
 ## 5. Access logs
@@ -179,6 +193,38 @@ heatmap keyed its columns `Sun Mar 29` and its hour as `NaN`, and `hourOfDay`
 could never match those events. `getHourBucket()` in `correlationService` is the
 single derivation; batch trackers, the merged timeline, the heatmap and the
 correlation timeline all use it, so a mixed batch reports one axis.
+
+The same helper now backs the single-file views: `requestLogService`,
+`cdnLogService` and `/api/filter` used to slice the timestamp themselves
+(`substring(0, 13)` / `substring(0, 14)`), which produced three different key
+shapes for one instant (`2026-03-29T00:`, `2026-03-29T00`, `2026-03-29 00`)
+and merged hours 00–09 of a request log into one bucket.
+
+### Filters and summaries
+
+- Date bounds share one parser (`utils/dates.parseTimestampAsUtc`): an explicit
+  `Z`/`±hh:mm`/`±hhmm` offset wins, a zone-less ISO bound (space- or
+  `T`-separated, which is what the dashboard sends) means UTC, and RFC-1123
+  (`Sun, 05 Apr 2026 00:00:01 GMT`) parses. A bound that cannot be parsed is
+  reported, not silently ignored.
+- The merged timeline sorts by real instants: zone-less CLF dispatcher stamps
+  (`29/Nov/2022:07:35:17`) are read as UTC like zone-less ISO, instead of
+  falling to epoch 0 and dragging hours-apart events into one incident.
+- Every filter option the batch publishes is honoured by the batch matcher:
+  `pod`, `clientIp`, `farm`, `filterAction`, `method`, `status`, `cache`,
+  `country`, `pop`, `host`, `sourceFile`, `hourOfDay`, `level`, `logger`,
+  `thread`, `package`, `exception`, `category`, `minTime`/`maxTime`
+  (aliases of `minResponseTime`/`maxResponseTime`). The free-text `search`
+  reads log content only — matching the file name returned every row of that
+  file in the table and the CSV while the single-file view returned none.
+- A batch summary and the single-file summary of the same access log now carry
+  the same aggregates: `totalRequests`, `avgResponseTime`, `p50/p95/p99`,
+  `slowRequests`, `totalBytes` and the `methods`/`statuses`/`clientIps` buckets.
+  A record with no timing column contributes **no** latency sample, so a log
+  without durations reports `null` (`n/a` in the CLI) instead of a measured
+  `0 ms`.
+- `summary.byType` covers every file, including a file detection reports as
+  `unknown`, so `sum(byType.*.files) === summary.totalFiles`.
 
 ## 7. Adding a type
 

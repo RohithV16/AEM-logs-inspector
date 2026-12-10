@@ -41,7 +41,7 @@ describe('aggregate guards (no NaN in summaries)', () => {
     expect(result.summary.avgTtlb).toBe(50);
   });
 
-  test('a truncated request log reports zero average, not NaN (issue #22)', async () => {
+  test('a request log with no response lines reports null average, not NaN (issue #22)', async () => {
     const file = path.join(tempDir, 'request-truncated.log');
     fs.writeFileSync(file, [
       '29/Mar/2026:00:00:00 +0000 [1] -> GET /content/site.html HTTP/1.1 [cm-p167805-e1796674-aem-author-5795b955bb-6slp7]',
@@ -51,8 +51,9 @@ describe('aggregate guards (no NaN in summaries)', () => {
     const result = await analyzeRequestLog(file);
     expect(result.summary.totalRequests).toBe(2);
     expect(Number.isNaN(result.summary.avgResponseTime)).toBe(false);
-    expect(result.summary.avgResponseTime).toBe(0);
-    expect(result.summary.p95ResponseTime).toBe(0);
+    // No response line = nothing measured. Null says so; 0 ms claimed a sample.
+    expect(result.summary.avgResponseTime).toBeNull();
+    expect(result.summary.p95ResponseTime).toBeNull();
   });
 
   test('the CLI payload for a timing-less CDN file carries numbers, not null', async () => {

@@ -16,8 +16,8 @@ describe('access log precision', () => {
     expect(parseAccessLine('10.0.0.6 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512 "-" "curl" 2s').responseTime).toBe(2000);
   });
 
-  test('a bare number stays milliseconds (CLF custom format)', () => {
-    expect(parseAccessLine('10.0.0.6 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512').responseTime).toBe(0);
+  test('a line with no timing token reports null, not a fabricated 0 ms', () => {
+    expect(parseAccessLine('10.0.0.6 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512').responseTime).toBeNull();
     expect(parseAccessLine('10.0.0.6 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512 "-" "curl" 42').responseTime).toBe(42);
   });
 
@@ -72,7 +72,7 @@ describe('access log precision', () => {
     expect(result.summary.avgResponseTime).toBe(1500);
     expect(result.summary.p95ResponseTime).toBe(1800);
     expect(result.summary.slowRequests).toBe(2);
-    expect(result.timeline['2020-07-17T09:'].slow).toBe(2);
+    expect(result.timeline['2020-07-17 09'].slow).toBe(2);
   });
 
   test('httpd access log with pod prefix and XFF is analysed, not skipped', async () => {

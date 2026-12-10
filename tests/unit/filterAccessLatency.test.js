@@ -58,11 +58,12 @@ describe('filtered access summary latency', () => {
     expect(analyzed.summary.avgResponseTime).toBe(1500);
   });
 
-  test('a filter matching nothing reports 0, never NaN', async () => {
+  test('a filter matching nothing reports null, never NaN', async () => {
     const res = await post('/api/filter', { filePath: UNKNOWN_STATUS_TIMING, filters: { status: 404 } });
 
     expect(res.body.summary.totalRequests).toBe(0);
-    expect(res.body.summary.avgResponseTime).toBe(0);
-    expect(Number.isFinite(res.body.summary.avgResponseTime)).toBe(true);
+    // Nothing matched, so nothing was measured: null (and never NaN).
+    expect(res.body.summary.avgResponseTime).toBeNull();
+    expect(Number.isNaN(res.body.summary.avgResponseTime)).toBe(false);
   });
 });

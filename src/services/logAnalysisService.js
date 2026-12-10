@@ -127,6 +127,22 @@ async function analyzeArchive(archivePath, onProgress) {
     onProgress({ completedFiles: files.length, totalFiles: files.length, percent: 100 });
   }
 
+  /* Members the extractor could not decompress are reported as failed files so
+     the bundle reads "N analysed, M failed" instead of silently losing them. */
+  for (const failure of allFiles.failures || []) {
+    entries.push({
+      filePath: '',
+      fileName: failure.name,
+      logType: 'unknown',
+      logFamily: 'unknown',
+      supported: false,
+      rows: 0,
+      warning: `Could not extract this archive member: ${failure.reason}`,
+      summary: {},
+      payload: null
+    });
+  }
+
   const payload = buildBundleResponse(archivePath, entries, {
     truncated: allFiles.length > files.length,
     totalFilesInArchive: allFiles.length
@@ -150,6 +166,7 @@ function buildBundleResponse(archivePath, entries, options = {}) {
   const timeline = {};
   const filterOptions = {};
   const results = [];
+  let droppedResults = 0;
   const warnings = [];
   const summary = {
     totalFiles: entries.length,
@@ -190,11 +207,23 @@ function buildBundleResponse(archivePath, entries, options = {}) {
       for (const row of entry.payload.results.slice(0, room)) {
         results.push({ ...row, sourceFile: entry.fileName });
       }
+      // Rows past the cap are dropped, so say so: the summary counts them but a
+      // consumer of `results` cannot tell 2000-of-3000 from 2000-of-2000.
+      if (entry.payload.results.length > room) {
+        droppedResults += entry.payload.results.length - room;
+      }
+    } else if (Array.isArray(entry.payload.results)) {
+      droppedResults += entry.payload.results.length;
     }
   }
 
   if (options.truncated) {
     warnings.push(`Only the first ${entries.length} of ${options.totalFilesInArchive} files in the archive were analysed.`);
+  }
+
+  if (droppedResults > 0) {
+    const included = results.length;
+    warnings.push(`Only the first ${included} of ${included + droppedResults} rows are included.`);
   }
 
   const totalRows = Object.values(byType).reduce((sum, bucket) => sum + bucket.rows, 0);
@@ -209,6 +238,7 @@ function buildBundleResponse(archivePath, entries, options = {}) {
     supported: true,
     detectedBy: 'archive',
     emptyResult: totalRows === 0,
+    resultsTruncated: droppedResults > 0,
     archive: path.basename(archivePath),
     summary: { ...summary, byType },
     files: entries.map(entry => ({
@@ -418,7 +448,11 @@ function describeDetection(signature = {}) {
     matchedLines: Number(signature.matchedLines || 0),
     consideredLines: Number(signature.consideredLines || 0),
     matchRatio: Number(signature.matchRatio || 0),
-    sampleLines: signature.sampleLines || []
+    sampleLines: signature.sampleLines || [],
+    // LOG-TYPES §3 documents `warning` on the detection object; it was only ever
+    // surfaced as payload.warning, so API consumers reading `detection` missed
+    // "Only 1 of 5 sampled lines matched …".
+    warning: signature.warning || ''
   };
 }
 
