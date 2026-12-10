@@ -62,6 +62,11 @@ const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(
  * token is a pod, anything else is the client. The timestamp may be bracketed.
  * Group 1 accepts an X-Forwarded-For chain; group 12 keeps the timing unit.
  *
+ * The client sits in group 1 for an on-prem record and in group 2 for a
+ * `cm-p…` pod record, so both groups have to accept the same quoted chain
+ * (`"1.2.3.4, 10.0.0.1"`) — group 2 used to be `\S+`, which dropped every
+ * Cloud Manager line whose client slot carried an X-Forwarded-For chain.
+ *
  * The request column may be `-`: Apache writes `"-"` for `%r` when the request
  * line never arrived (TLS handshake failures, `408 Request Timeout`, `400 Bad
  * Request`). The record is still a complete CLF line with a status and a byte
@@ -69,7 +74,7 @@ const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(
  * dropped — a scan-heavy publish log is mostly those lines and used to be
  * rejected as "Unknown log format".
  */
-const ACCESS_LINE_PATTERN = /^("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+(\S+)\s+(\S+)\s+\[?(\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\]?\s+"(-|[A-Z]+)\s*(\S*?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3}|-)\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)"\s+"((?:[^"\\]|\\.)*)")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
+const ACCESS_LINE_PATTERN = /^("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+(\S+)\s+\[?(\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\]?\s+"(-|[A-Z]+)\s*(\S*?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3}|-)\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)"\s+"((?:[^"\\]|\\.)*)")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
 // Historical names: both families share the record shape, only the pod prefix differs.
 const APACHE_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
 const AEM_ACCESS_PATTERN = ACCESS_LINE_PATTERN;

@@ -96,4 +96,22 @@ describe('access log precision', () => {
     // Only the one complete request contributes a URL.
     expect(result.results).toEqual([{ url: '/content/site.html', count: 1 }]);
   });
+
+  test('a pod record whose client slot carries an X-Forwarded-For chain keeps the pod and the hops', async () => {
+    const entry = parseAccessLine('cm-p1234-e5678-aem-publish-x "10.9.9.9, 10.8.8.8" - [29/Mar/2026:10:00:00 +0000] "GET /content/site.html HTTP/1.1" 200 715 "-" "curl/8.0"');
+    expect(entry).not.toBeNull();
+    expect(entry.pod).toBe('cm-p1234-e5678-aem-publish-x');
+    expect(entry.clientIp).toBe('10.9.9.9');
+    expect(entry.forwardedFor).toEqual(['10.9.9.9', '10.8.8.8']);
+    expect(entry.method).toBe('GET');
+    expect(entry.url).toBe('/content/site.html');
+
+    const result = await analyzeRequestLog(path.join(FIXTURES, 'publish_httpdaccess_xff_chain.log'));
+    // The chained lines used to be dropped while the single-client line parsed.
+    expect(result.summary.totalRequests).toBe(3);
+    expect(result.summary.totalBytes).toBe(1013);
+    expect(result.filterOptions.clientIps).toEqual(['10.9.9.9']);
+    expect(result.filterOptions.pods).toEqual(['cm-p1234-e5678-aem-publish-x']);
+    expect(result.filterOptions.statuses).toEqual([200, 404]);
+  });
 });

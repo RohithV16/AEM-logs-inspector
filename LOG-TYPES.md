@@ -43,7 +43,9 @@ Formats are not one shape each; the parser accepts the dialects documented below
   Cloud Manager prefixes the same record with the pod and drops the brackets:
   `cm-p1-e1-aem-author-x - example@adobe.com 30/Apr/2020:17:37:14 +0000 "GET /a HTTP/1.1" 200 1141 "ref" "ua"`.
   A `cm-p…` first token means the pod (and family `aem-access`), otherwise the
-  token is the client (or an X-Forwarded-For chain). Timing suffix `ms`/`us`/`s`
+  token is the client (or an X-Forwarded-For chain). The client slot accepts the
+  same quoted chain (`"1.2.3.4, 10.0.0.1"`) in both prefixes, and the left-most
+  hop is the `clientIp`. Timing suffix `ms`/`us`/`s`
   is honoured; `-` for client/user/bytes/status degrades to empty/0/`null`, a
   `-` request column (Apache's `%r` when the request line never arrived — a `408`
   or `400` on a dropped connection) keeps the record with an empty method and
