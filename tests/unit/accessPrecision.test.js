@@ -65,6 +65,16 @@ describe('access log precision', () => {
     expect(result.filterOptions.statuses).toEqual([200]);
   });
 
+  test('latency is summarised even when the status is unknown', async () => {
+    const result = await analyzeRequestLog(path.join(FIXTURES, 'publish_httpdaccess_unknown_status_timing.log'));
+    expect(result.summary.totalRequests).toBe(2);
+    // 1200ms and 1800ms: the status "-" must not erase the timing.
+    expect(result.summary.avgResponseTime).toBe(1500);
+    expect(result.summary.p95ResponseTime).toBe(1800);
+    expect(result.summary.slowRequests).toBe(2);
+    expect(result.timeline['2020-07-17T09:'].slow).toBe(2);
+  });
+
   test('httpd access log with pod prefix and XFF is analysed, not skipped', async () => {
     const result = await analyzeRequestLog(path.join(FIXTURES, 'publish_httpdaccess.log'));
     expect(result.summary.totalRequests).toBe(2);

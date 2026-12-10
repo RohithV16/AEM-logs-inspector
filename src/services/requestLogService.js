@@ -74,7 +74,14 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
 
     if (entry.status) {
       statuses[entry.status] = (statuses[entry.status] || 0) + 1;
-      const responseTime = Number(entry.responseTime || 0);
+    }
+
+    /* Latency belongs to the record, not to its HTTP status. An access log line
+       may carry a duration while the status field is "-" (upstream answered
+       nothing), and the per-hour timeline already counts those as slow; gating
+       the summary on the status reported 0 ms for every such request. */
+    if (typeof entry.responseTime === 'number' && !isNaN(entry.responseTime)) {
+      const responseTime = entry.responseTime;
       responseTimes.push(responseTime);
       totalResponseTime += responseTime;
       if (responseTime > 1000) slowRequests++;
