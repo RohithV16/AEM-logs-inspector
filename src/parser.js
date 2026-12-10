@@ -62,7 +62,7 @@ const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(
  * token is a pod, anything else is the client. The timestamp may be bracketed.
  * Group 1 accepts an X-Forwarded-For chain; group 12 keeps the timing unit.
  */
-const ACCESS_LINE_PATTERN = /^("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+(\S+)\s+(\S+)\s+\[?(\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\]?\s+"([A-Z]+)\s+(\S+?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3})\s+(\S+)(?:\s+"([^"]*)"\s+"([^"]*)")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
+const ACCESS_LINE_PATTERN = /^("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+(\S+)\s+(\S+)\s+\[?(\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\]?\s+"([A-Z]+)\s+(\S+?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3}|-)\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)"\s+"((?:[^"\\]|\\.)*)")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
 // Historical names: both families share the record shape, only the pod prefix differs.
 const APACHE_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
 const AEM_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
@@ -752,6 +752,16 @@ function splitForwardedFor(value) {
   return cleaned.split(',').map(part => part.trim()).filter(Boolean);
 }
 
+/**
+ * Access log fields are quoted, and Apache escapes a literal quote or backslash
+ * inside them as `\"` / `\\`. Matching `[^"]*` stopped at the escaped quote and
+ * dropped the whole line; the escape has to be consumed by the pattern and then
+ * removed from the value.
+ */
+function unescapeLogField(value) {
+  return String(value || '').replace(/\\(.)/g, '$1');
+}
+
 function parseAccessLine(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed) return null;
@@ -795,11 +805,11 @@ function parseAccessLine(line) {
     method,
     url,
     httpVersion,
-    status: parseInt(status, 10),
+    status: status === '-' ? null : parseInt(status, 10),
     bytes,
     responseTime,
-    referrer: referrer || '',
-    userAgent: userAgent || '',
+    referrer: referrer ? unescapeLogField(referrer) : '',
+    userAgent: userAgent ? unescapeLogField(userAgent) : '',
     direction: 'access',
     rawLine: line
   };

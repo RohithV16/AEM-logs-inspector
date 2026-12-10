@@ -46,6 +46,25 @@ describe('access log precision', () => {
     expect(result.filterOptions.clientIps).toEqual(['10.0.0.7']);
   });
 
+  test('an unknown status ("-") degrades to null instead of dropping the line', () => {
+    const entry = parseAccessLine('10.0.0.6 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" - 0 "-" "Zabbix"');
+    expect(entry).not.toBeNull();
+    expect(entry.status).toBeNull();
+    expect(entry.url).toBe('/a');
+  });
+
+  test('escaped quotes inside a quoted field are unescaped, not dropped', () => {
+    const entry = parseAccessLine('10.0.0.6 - - [29/Mar/2026:00:00:01 +0000] "GET /a HTTP/1.1" 200 512 "-" "Mozilla/5.0 \\"Compatibility\\" Agent"');
+    expect(entry.userAgent).toBe('Mozilla/5.0 "Compatibility" Agent');
+  });
+
+  test('httpd access lines with "-" status and escaped quotes are analysed, not rejected', async () => {
+    const result = await analyzeRequestLog(path.join(FIXTURES, 'publish_httpdaccess_unknown_status.log'));
+    expect(result.summary.totalRequests).toBe(2);
+    expect(result.summary.totalBytes).toBe(512);
+    expect(result.filterOptions.statuses).toEqual([200]);
+  });
+
   test('httpd access log with pod prefix and XFF is analysed, not skipped', async () => {
     const result = await analyzeRequestLog(path.join(FIXTURES, 'publish_httpdaccess.log'));
     expect(result.summary.totalRequests).toBe(2);
