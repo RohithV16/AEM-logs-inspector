@@ -1,0 +1,5 @@
+05.04.2026 00:00:00.000 [cm-p167805-e1796674-aem-author-5795b955bb-6slp7] *ERROR* [sling-default-5] com.example.assets.DamSync java.io.IOException: failed to read asset
+	at com.example.assets.DamSync.read(DamSync.java:44)
+Caused by: java.net.SocketTimeoutException: Read timed out
+	at java.base/java.net.SocketInputStream.read(SocketInputStream.java:129)
+05.04.2026 00:00:01.000 [cm-p167805-e1796674-aem-author-5795b955bb-6slp7] *WARN* [qtp1-7] com.example.cache.CacheWarmer cache is cold for /content/site
