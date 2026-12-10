@@ -4,7 +4,7 @@ const { Worker } = require('worker_threads');
 const { createRequestLogStream } = require('../parser');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
-const { hasExplicitTimezone } = require('../utils/dates');
+const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
 
 /* === Core Analysis === */
 
@@ -208,11 +208,16 @@ function buildRequestFilter(filters = {}) {
 
   const parseLogDate = (timestamp) => {
     if (!timestamp) return null;
-    // Format: 28/Mar/2026:18:30:05 +0000
+    // The parser normalises request/access stamps to ISO ("2026-03-29T00:00:01");
+    // it keeps the original CLF text in `rawTimestamp` and only leaves `timestamp`
+    // in CLF form when the zone could not be read. Accept both, otherwise a
+    // from/to bound never matched an ISO stamp and every row slipped through.
     const match = timestamp.match(/^(\d{2})\/(\w{3})\/(\d{4}):(\d{2}:\d{2}:\d{2})/);
-    if (!match) return null;
-    const months = { Jan:"01", Feb:"02", Mar:"03", Apr:"04", May:"05", Jun:"06", Jul:"07", Aug:"08", Sep:"09", Oct:"10", Nov:"11", Dec:"12" };
-    return new Date(`${match[3]}-${months[match[2]]}-${match[1]}T${match[4]}Z`);
+    if (match) {
+      const months = { Jan:"01", Feb:"02", Mar:"03", Apr:"04", May:"05", Jun:"06", Jul:"07", Aug:"08", Sep:"09", Oct:"10", Nov:"11", Dec:"12" };
+      return new Date(`${match[3]}-${months[match[2]]}-${match[1]}T${match[4]}Z`);
+    }
+    return parseTimestampAsUtc(timestamp);
   };
 
   const fromDate = parseFilterDate(filters.from);
