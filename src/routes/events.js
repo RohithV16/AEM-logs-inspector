@@ -14,6 +14,18 @@ const {
 } = require('../services/httpdErrorLogService');
 const { validateFilePath, sanitizeErrorMessage } = require('../utils/files');
 const { isSafeRegex } = require('../utils/regex');
+const { parseTimestampAsUtc } = require('../utils/dates');
+
+/* A bound that cannot be parsed used to be dropped, so a bad from/to returned
+   every row while reporting success (LOG-TYPES.md: a bound that cannot be
+   parsed is reported, not silently ignored). */
+function assertParsableDateBound(value, label) {
+  if (value === undefined || value === null) return;
+  if (String(value).trim() === '') return;
+  if (!parseTimestampAsUtc(value)) {
+    throw new Error(`Invalid ${label}`);
+  }
+}
 
 function withoutLevelFilter(filters = {}) {
   const normalized = { ...(filters || {}) };
@@ -43,6 +55,9 @@ function createEventsRouter() {
 
     try {
       let targetPath;
+
+      assertParsableDateBound(from, 'from date');
+      assertParsableDateBound(to, 'to date');
 
       if (filePath) {
         targetPath = validateFilePath(filePath);

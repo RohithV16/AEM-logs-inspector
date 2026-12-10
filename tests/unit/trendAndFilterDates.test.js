@@ -108,6 +108,29 @@ describe('trend and filter date handling', () => {
     expect(res.body.error).toMatch(/Invalid start date/i);
   });
 
+  /* `from`/`to` are the documented names, and the route copies startDate into
+     from; validating only the startDate branch meant a bad `from` was treated
+     as no bound and the whole file came back with success:true. */
+  test('a malformed from bound is reported instead of ignored', async () => {
+    const res = await post('/api/filter', {
+      filePath: ERROR_LOG,
+      filters: { from: 'not-a-date' }
+    });
+
+    expect(res.body.success).toBe(false);
+    expect(res.body.error).toMatch(/Invalid from date/i);
+  });
+
+  test('a malformed to bound is reported for a request log', async () => {
+    const res = await post('/api/filter', {
+      filePath: path.join(FIXTURES, 'author_aemrequest.log'),
+      filters: { to: 'not-a-date' }
+    });
+
+    expect(res.body.success).toBe(false);
+    expect(res.body.error).toMatch(/Invalid to date/i);
+  });
+
   /* An AEM author in a western zone writes ISO timestamps with a negative
      offset (2026-03-29T00:00:01.123-05:00). Appending 'Z' to that string makes
      an invalid instant, so both bounds were dropped and every row passed. */

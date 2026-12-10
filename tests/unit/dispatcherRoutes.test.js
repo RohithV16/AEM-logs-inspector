@@ -389,6 +389,28 @@ describe('Dispatcher & HTTPD Error Routes and Cloud Manager', () => {
       expect(res.body.success).toBe(false);
       expect(res.body.error).toBeDefined();
     });
+
+    /* A bound that cannot be parsed was dropped by every per-type matcher, so
+       a typo in from/to paged the whole file and still said success:true. */
+    test('reports an unparseable from bound instead of ignoring it', async () => {
+      const res = await post('/api/raw-events', {
+        filePath: httpdErrorLogPath,
+        from: 'not-a-date'
+      });
+      expect(res.body.success).toBe(false);
+      expect(res.body.error).toMatch(/Invalid from date/i);
+      expect(res.body.events).toBeUndefined();
+    });
+
+    test('still accepts a well-formed from bound', async () => {
+      const res = await post('/api/raw-events', {
+        filePath: httpdErrorLogPath,
+        from: '2026-05-24T07:12:00Z',
+        perPage: 100
+      });
+      expect(res.body.success).toBe(true);
+      expect(res.body.total).toBe(10);
+    });
   });
 
   describe('Cloud Manager log options mock support', () => {

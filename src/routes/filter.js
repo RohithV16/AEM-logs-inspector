@@ -19,6 +19,19 @@ const { getHourBucket } = require('../services/correlationService');
 const { validateFilePath, sanitizeErrorMessage, shouldUseStream } = require('../utils/files');
 const { MAX_FILE_SIZE } = require('../utils/constants');
 const { isSafeRegex } = require('../utils/regex');
+const { parseTimestampAsUtc } = require('../utils/dates');
+
+/* A bound that is present but unparseable must fail loudly: silently dropping
+   it returned the whole file while reporting success. Only startDate/endDate
+   were checked before, and only in the in-memory error branch, so `from`/`to`
+   — the names the other log types use — were ignored on every path. */
+function assertParsableDateBound(value, label) {
+  if (value === undefined || value === null) return;
+  if (String(value).trim() === '') return;
+  if (!parseTimestampAsUtc(value)) {
+    throw new Error(`Invalid ${label}`);
+  }
+}
 
 async function* applyFilterToStream(inputStream, filterFn) {
   for await (const entry of inputStream) {
@@ -68,6 +81,13 @@ function createFilterRouter() {
     
     try {
       let targetPath;
+
+      if (filters) {
+        assertParsableDateBound(filters.startDate, 'start date');
+        assertParsableDateBound(filters.endDate, 'end date');
+        assertParsableDateBound(filters.from, 'from date');
+        assertParsableDateBound(filters.to, 'to date');
+      }
       
       if (filePath) {
         targetPath = validateFilePath(filePath);
@@ -304,14 +324,8 @@ function createFilterRouter() {
         }
 
         if (filters) {
-          /* Date range filter - must be applied first as it's most restrictive */
-          if (filters.startDate || filters.endDate) {
-            const start = filters.startDate ? new Date(filters.startDate) : null;
-            const end = filters.endDate ? new Date(filters.endDate) : null;
-            if (start && isNaN(start.getTime())) throw new Error('Invalid start date');
-            if (end && isNaN(end.getTime())) throw new Error('Invalid end date');
-          }
-
+          /* Bounds were validated once at the route entry, before the log type
+             or file size chose a branch. */
           const filter = buildEntryFilter(filters);
           entries = entries.filter(filter);
         }
