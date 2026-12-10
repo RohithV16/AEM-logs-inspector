@@ -15,6 +15,11 @@ function createExportRouter() {
   async function resolveExportResults(body) {
     if (body && body.mode === 'batch' && body.input) {
       const filters = body.filters || {};
+      /* The dashboard sends latency bounds under the request-log names
+         (minTime/maxTime); the batch matcher is keyed on the response-time
+         names. Passing only the latter dropped the bound, so an export of a
+         filtered batch contained rows the table had filtered out. */
+      const pick = (...values) => values.find((value) => value !== undefined && value !== null && value !== '');
       return collectBatchAnalysisEvents(body.input, {
         advancedRules: body.advancedRules || filters.advancedRules,
         search: body.search || filters.search,
@@ -38,12 +43,12 @@ function createExportRouter() {
         country: filters.country || body.country || body.clientCountry,
         pop: filters.pop || body.pop,
         host: filters.host || body.host,
-        minResponseTime: filters.minResponseTime || body.minResponseTime,
-        maxResponseTime: filters.maxResponseTime || body.maxResponseTime,
-        minTtfb: filters.minTtfb || body.minTtfb,
-        maxTtfb: filters.maxTtfb || body.maxTtfb,
-        minTtlb: filters.minTtlb || body.minTtlb,
-        maxTtlb: filters.maxTtlb || body.maxTtlb
+        minResponseTime: pick(filters.minResponseTime, filters.minTime, body.minResponseTime, body.minTime),
+        maxResponseTime: pick(filters.maxResponseTime, filters.maxTime, body.maxResponseTime, body.maxTime),
+        minTtfb: pick(filters.minTtfb, body.minTtfb),
+        maxTtfb: pick(filters.maxTtfb, body.maxTtfb),
+        minTtlb: pick(filters.minTtlb, body.minTtlb),
+        maxTtlb: pick(filters.maxTtlb, body.maxTtlb)
       }, { includeStackTrace: true });
     }
 
