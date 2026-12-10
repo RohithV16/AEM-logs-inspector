@@ -45,11 +45,18 @@ function createEventsRouter() {
   /* Paginated endpoint for retrieving individual log entries with optional filtering */
   router.post('/raw-events', async (req, res) => {
     /* Destructure with defaults for pagination parameters */
+    /* The single-file view and the batch view read the same filter vocabulary
+       (LOG-TYPES.md §6): `status`/`httpStatus`, `minTime`/`minResponseTime`,
+       `country`/`clientCountry` and `cache`/`cacheStatus` are aliases. Only the
+       batch endpoints honoured the first spelling of each pair, so passing
+       `minTime=999999` or `status=999` here returned every row with
+       success:true while /api/raw-events/batch returned none. */
     const { filePath, page = 1, perPage = 50, level, severity, search, from, to,
             logger, thread, package: pkg, exception, category,
             httpMethod, requestPath,
-            method, httpStatus, minResponseTime, maxResponseTime, pod,
-            cache, cacheStatus, clientCountry, pop, host, minTtfb, maxTtfb,
+            method, status, httpStatus,
+            minResponseTime, maxResponseTime, minTime, maxTime, pod,
+            cache, cacheStatus, clientCountry, country, pop, host, minTtfb, maxTtfb,
             filterAction, farm,
             module, errorCode, code, clientIp, ip } = req.body;
 
@@ -137,7 +144,16 @@ function createEventsRouter() {
 
       /* Request / Access log: filter by method, status, response time, pod, client IP */
       if (logType === 'request' || logType === 'access') {
-        const requestFilters = { search, from, to, method, status: httpStatus, minTime: minResponseTime, maxTime: maxResponseTime, pod, clientIp: clientIp || ip };
+        const requestFilters = {
+          search, from, to, method,
+          status: httpStatus || status,
+          /* buildRequestFilter speaks minTime/maxTime; the dashboard and the
+             batch vocabulary use minResponseTime/maxResponseTime. Accept both. */
+          minTime: minResponseTime ?? minTime,
+          maxTime: maxResponseTime ?? maxTime,
+          pod,
+          clientIp: clientIp || ip
+        };
         const { total, entries: events } = stream
           ? await countAndExtractRequestEntriesFromStream(stream, requestFilters, safePage, safePerPage)
           : await countAndExtractRequestEntries(targetPath, requestFilters, safePage, safePerPage);
@@ -155,7 +171,16 @@ function createEventsRouter() {
 
       /* CDN log: filter by cache status, country, PoP, host, TTFB */
       if (logType === 'cdn') {
-        const cdnFilters = { search, from, to, method, status: httpStatus, cache, country: clientCountry, pop, host, minTtfb, maxTtfb };
+        const cdnFilters = {
+          search, from, to, method,
+          status: httpStatus || status,
+          /* Same aliases the batch matcher publishes: `country`/`clientCountry`
+             and `cache`/`cacheStatus`. buildCDNFilter reads cache/country, so the
+             alternate spelling was silently dropped here. */
+          cache: cache || cacheStatus,
+          country: clientCountry || country,
+          pop, host, minTtfb, maxTtfb
+        };
         const { total, entries: events } = stream
           ? await countAndExtractCDNEntriesFromStream(stream, cdnFilters, safePage, safePerPage)
           : await countAndExtractCDNEntries(targetPath, cdnFilters, safePage, safePerPage);
