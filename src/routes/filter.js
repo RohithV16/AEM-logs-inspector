@@ -33,6 +33,34 @@ function assertParsableDateBound(value, label) {
   }
 }
 
+/* LOG-TYPES.md §6 publishes one filter vocabulary: `status`/`httpStatus`,
+   `minTime`/`minResponseTime`, `maxTime`/`maxResponseTime`, `cache`/
+   `cacheStatus` and `country`/`clientCountry` are aliases, and /api/raw-events
+   plus the batch endpoints honour both spellings. This route used to hand the
+   body straight to the services, which read only the canonical name, so
+   `minResponseTime=999999` or `clientCountry=GB` returned the whole file with
+   success:true while the sibling endpoints returned the filtered set. Normalise
+   once here, before any branch runs, so an absent canonical key is filled from
+   its alias; an explicitly supplied canonical value (even an empty one) wins. */
+function normalizeFilterAliases(filters) {
+  if (!filters || typeof filters !== 'object') return filters;
+  const isBlank = (value) => value === undefined || value === null || String(value).trim() === '';
+  const normalized = { ...filters };
+  const aliasPairs = [
+    ['status', 'httpStatus'],
+    ['minTime', 'minResponseTime'],
+    ['maxTime', 'maxResponseTime'],
+    ['cache', 'cacheStatus'],
+    ['country', 'clientCountry']
+  ];
+  for (const [canonical, alias] of aliasPairs) {
+    if (isBlank(normalized[canonical]) && !isBlank(normalized[alias])) {
+      normalized[canonical] = normalized[alias];
+    }
+  }
+  return normalized;
+}
+
 async function* applyFilterToStream(inputStream, filterFn) {
   for await (const entry of inputStream) {
     if (filterFn(entry)) {
@@ -68,7 +96,9 @@ function createFilterRouter() {
   /* === POST /api/filter === */
   /* Apply filters to log entries and return aggregated statistics */
   router.post('/filter', async (req, res) => {
-    const { filePath, filters } = req.body;
+    const { filePath } = req.body;
+    /* Alias spellings of the canonical filters (see normalizeFilterAliases). */
+    let filters = normalizeFilterAliases(req.body.filters);
 
     // startDate/endDate are the dashboard/documentation names for the error-log
     // date bounds; buildEntryFilter speaks from/to. Normalise once, before either
