@@ -17,10 +17,14 @@ function parseArgs(argv) {
     };
   }
 
-  if (firstArg === 'analyze' && secondArg) {
+  // `analyze` is a subcommand, so its argument is the file. With no argument
+  // the word itself used to become the path, and the CLI answered a missing
+  // argument with "Invalid file type ..." instead of the usage text. An empty
+  // path makes run() print usage, exactly like a bare invocation.
+  if (firstArg === 'analyze') {
     return {
       mode: 'local',
-      filePath: secondArg
+      filePath: secondArg || ''
     };
   }
 
