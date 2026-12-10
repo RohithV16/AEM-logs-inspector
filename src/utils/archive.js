@@ -207,7 +207,10 @@ function extractArchive(archivePath) {
 
   try {
     const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
-    if (Array.isArray(marker.files)) {
+    // An empty list is the marker of a failed extraction (an archive with no
+    // logs), not a usable cache entry: treating it as a hit turned the second
+    // run of the same archive into a silent empty bundle instead of the error.
+    if (Array.isArray(marker.files) && marker.files.length > 0) {
       const existing = marker.files.filter(file => fs.existsSync(file));
       if (existing.length === marker.files.length) return existing;
     }
@@ -244,11 +247,11 @@ function extractArchive(archivePath) {
     extracted.push(uniqueTarget);
   }
 
-  fs.writeFileSync(markerPath, JSON.stringify({ archive: resolved, files: extracted }, null, 2));
-
   if (!extracted.length) {
     throw new Error('The archive contains no .log, .txt or .gz files.');
   }
+
+  fs.writeFileSync(markerPath, JSON.stringify({ archive: resolved, files: extracted }, null, 2));
 
   return extracted;
 }

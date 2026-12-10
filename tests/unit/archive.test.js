@@ -73,6 +73,20 @@ describe('archive support', () => {
     expect(() => extractArchive(emptyZip)).toThrow(/no \.log, \.txt or \.gz files/i);
   });
 
+  test('a zip that holds no logs keeps failing on later runs instead of a silent empty bundle', () => {
+    const { extractArchive } = freshRequire('../../src/utils/archive');
+    const emptyZip = path.join(tempDir, 'empty-twice.zip');
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    fs.writeFileSync(emptyZip, eocd);
+
+    expect(() => extractArchive(emptyZip)).toThrow(/no \.log, \.txt or \.gz files/i);
+    // Before: the first run wrote a marker with an empty file list, so the
+    // second run treated it as a cache hit and returned [] — the CLI then
+    // printed an empty bundle and exited 0.
+    expect(() => extractArchive(emptyZip)).toThrow(/no \.log, \.txt or \.gz files/i);
+  });
+
   test('a non-zip file is rejected as corrupt, not misparsed', () => {
     const { extractArchive } = freshRequire('../../src/utils/archive');
     const bogus = path.join(tempDir, 'bogus.zip');
