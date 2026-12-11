@@ -18,6 +18,47 @@ Last updated by the 10-minute sweep; keep the headings stable so appends merge.
 
 ## Semantics that need a decision
 
+### IMP-32 · `/api/filter`'s CDN summary drops the hit-ratio aggregates `/api/analyze` and the batch summary publish
+
+The CDN branch of `/api/filter` (`src/routes/filter.js:221-267`) answers with
+`summary: { totalRequests }` only. The single-file analysis of the same file
+(`analyzeCDNLog`) returns `avgTtfb`, `avgTtlb`, `cacheHitRatio`, `cacheHits` and
+`cacheMisses`, and the batch summary publishes `cacheHits`/`cacheMisses`/
+`cacheHitRatio` for the same rows, so the filtered view is the one shape in the
+family without them.
+
+Evidence: `POST /api/analyze {filePath: tests/fixtures/cdn_2026-03-29.log}` →
+`{"totalRequests":2,"avgTtfb":0,"avgTtlb":0,"cacheHitRatio":"50.0","cacheHits":1,"cacheMisses":1}`;
+`POST /api/filter {filePath: same, filters:{}}` → `{"totalRequests":2}`;
+`POST /api/filter/batch {input:[cdn_2026-03-29.log, batch_cache_alias_cdn.log]}`
+→ `{"totalFiles":2,…,"cacheHits":2,"cacheMisses":2,"cacheHitRatio":"50.0"}`.
+
+Deferred: nothing in the dashboard reads the filtered CDN summary today —
+`cacheMisses` is read only from `currentAnalysisSummary` (`public/app.js:4635`),
+the `/api/analyze` payload — so no number is wrong on screen. Publishing them
+needs a semantics decision first: is a filtered `cacheHitRatio` a percentage of
+the filtered rows (what the batch does) or of the file? Add the keys when that
+is settled, not before.
+
+### IMP-31 · The single-file export serialises one page of events, not the filtered set
+
+The export handlers post `events: rawEventsData` (`public/app.js:4558`, `4568`,
+`4581`, `4652-4654`), and `rawEventsData` is reassigned from `data.events` of the
+last `/api/raw-events*` page (`4942`, `5091`) at `rawEventsPerPage`. Batch mode
+is different: it re-runs the filter server-side through
+`buildBatchFiltersFromBody()` + `collectBatchAnalysisEvents()` in
+`routes/export.js`, so only the single-file path exports a snapshot.
+
+Evidence: on a 55 MB access log, `POST /api/raw-events {filePath}` →
+`total=355000, perPage=50, events.length=50`, and `POST /api/export/csv
+{events:<that page>}` → 50 data rows — the body the dashboard builds.
+
+Deferred: it is a missing capability, not a wrong verdict on a row — the CSV
+faithfully exports what it is handed, and the table header still shows the full
+total. Fixing it means giving the export a single-file mode that re-streams the
+file with the same filters (the batch path already proves the shape), or
+labelling the buttons "current page". Which of the two is a product decision.
+
 ### IMP-30 · A batch `search` matches the log type name, so `error` selects every row of an error log
 
 `buildSearchText()` joins `event.logType` into the text every batch search term
@@ -396,6 +437,30 @@ The endpoint validates nothing from the request and always answers success; no
 dashboard caller. Either implement it against the posted path or remove it.
 
 ## Tests and observability
+
+### IMP-33 · Files over 50 MB run through `worker_threads`, a path no test executes
+
+Every analysis service hands a file larger than `STREAM_THRESHOLD` (50 MB) to
+`runAnalysisWorker()` and to `src/workers/analyzeWorker.js`, which is 0 %
+covered; the worker bodies in the services are largely uncovered too
+(`requestLogService.js:25-43`, `cdnLogService.js:25-43`,
+`dispatcherLogService.js:24-54`). Nothing verifies the message protocol
+(`{type:'progress'}` / `{type:'result'}`), that the payload is
+structured-cloneable, or that the `disableWorker: true` re-entry guard in
+`analyzeWorker.js` actually stops the worker from spawning another one — a
+regression there only shows on a capture bigger than 50 MB.
+
+Evidence: `npx jest --coverage` → `src/workers/analyzeWorker.js | 0 | 0 | 0 | 0 |
+1-42`, and the uncovered ranges above (sweep #57). The path itself was probed by
+hand with 53 MB fixtures in `~/.hermes/cache/scratch/`: request 355 000 rows,
+error 510 000, dispatcher 714 000, cdn 261 000, httpderror 364 000 — each
+returned the same summary shape as the in-process path, so it works today and is
+unguarded, not broken.
+
+Deferred: a test needs a file larger than the threshold, which should not be
+committed to `tests/fixtures/`; the cheap shape is to make the threshold
+injectable (the `disableWorker` option already exists) and build the file in a
+temp dir, then compare the worker result with the in-process one.
 
 ### IMP-23 · `/analyze/multi-error` and `/filter/multi-error` have no unit coverage
 
