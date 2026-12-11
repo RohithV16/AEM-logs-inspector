@@ -18,6 +18,28 @@ Last updated by the 10-minute sweep; keep the headings stable so appends merge.
 
 ## Semantics that need a decision
 
+### IMP-30 · A batch `search` matches the log type name, so `error` selects every row of an error log
+
+`buildSearchText()` joins `event.logType` into the text every batch search term
+is matched against. The single-file filters search content only, and no row
+displays the log type as searchable text on its own, so a term as common as the
+type name selects the whole batch table and the whole CSV while the table above
+it returns nothing. The type is already a filter of its own (`logType`), so
+matching it in free text makes a search word act as "select all".
+
+Evidence: on `tests/fixtures/request_search_fields_access.log`,
+`search: "access"` returns 0 rows from `/api/raw-events` and 3 (all) from
+`/api/raw-events/batch`; on `cdn_2026-03-29.log`, `search: "cdn"` returns 0 and
+2; on `author_aemerror.log`, `search: "error"` returns 0 and 2; on
+`httpd_error_search_fields.log`, `search: "error"` returns 1 and 2 (the second
+row matches only through the `httpderror` type name).
+
+Deferred: dropping `logType` from `buildSearchText()` changes a documented
+batch behaviour (`LOG-TYPES.md` §6 calls the batch search "log content only",
+which the type name is not), while keeping it means the two views can never
+agree for that class of term — a vocabulary decision, not an unattended fix.
+IMP-29 tracks the field lists that make it possible.
+
 ### IMP-26 · `search` is a regex on the single-file routes and a literal substring on every batch route
 
 The single-file error, dispatcher and httpderror filters compile `search` with
@@ -252,24 +274,31 @@ behaviour (clamp to 1, or reject with usage) is a product decision.
 
 ## Duplication and architecture
 
-### IMP-29 · Three hand-maintained free-text field lists, one per service
+### IMP-29 · Hand-maintained free-text field lists, one per service
 
-`buildSearchText()` (batch), `buildRequestFilter()` (request/access) and
-`buildCDNFilter()` (CDN) each join their own list of fields for `search`, and
-the lists drifted: the batch searched `pod` while the request filter searched
-`entry.url` only, and the CDN filter accepted `search` and ignored it. Both were
-fixed by copying the batch's field set into the other service (sweeps #55 and
-#56), i.e. by hand, a third time. A fourth path (dispatcher) has no list at all
-because it searches the raw line.
+`buildSearchText()` (batch), `buildRequestFilter()` (request/access),
+`buildCDNFilter()` (CDN) and `buildEntryFilter()` (error) each join their own
+list of fields for `search`, and the lists drifted: the batch searched `pod`
+while the request filter searched `entry.url` only, and the CDN filter accepted
+`search` and ignored it. Both were fixed by copying the batch's field set into
+the other service (sweeps #55 and #56), i.e. by hand, a third time. Sweep #57
+had to do it a fourth and fifth time for the `timestamp` (request, CDN, error)
+and `instanceId` (error) the row renders. A fifth path (dispatcher) has no list
+at all because it searches the raw line.
 
 Evidence: `search: "x2m4q"` on `tests/fixtures/request_search_fields_access.log`
 returned 0 rows from `/api/raw-events` and 1 from `/api/raw-events/batch`;
-`search: "MISS"` on `cdn_2026-03-29.log` returned 2 (all rows) and 1.
+`search: "MISS"` on `cdn_2026-03-29.log` returned 2 (all rows) and 1;
+`search: "2026"` on the same two fixtures returned 0 from `/api/raw-events` and
+3 / 2 from the batch, and `search: "6slp7"` on `author_aemerror.log` returned 0
+and 2.
 
 Deferred: one `buildSearchText(logType, entry)` shared by every filter is a
 refactor, not a defect. The live risk is that the next field added to a row (or
 renamed in the parser) becomes searchable in one view and not the others —
-which is the exact bug class the last two sweeps fixed one service at a time.
+which is the exact bug class the last three sweeps fixed one service at a time.
+Still divergent today: the batch also searches `logType`, which no single-file
+filter searches (see IMP-30).
 
 ### IMP-09 · The dashboard re-implements the hourly-key parser (broke CI once)
 
