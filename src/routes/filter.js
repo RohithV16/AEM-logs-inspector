@@ -19,6 +19,7 @@ const { getHourBucket } = require('../services/correlationService');
 const { validateFilePath, sanitizeErrorMessage, shouldUseStream } = require('../utils/files');
 const { MAX_FILE_SIZE } = require('../utils/constants');
 const { isSafeRegex } = require('../utils/regex');
+const { assertParsableNumericFilters } = require('../utils/filters');
 const { parseTimestampAsUtc } = require('../utils/dates');
 
 /* A bound that is present but unparseable must fail loudly: silently dropping
@@ -117,6 +118,10 @@ function createFilterRouter() {
         assertParsableDateBound(filters.endDate, 'end date');
         assertParsableDateBound(filters.from, 'from date');
         assertParsableDateBound(filters.to, 'to date');
+        /* Numeric predicates are validated the same way: an unreadable
+           `status`/`minTime` was dropped, so the whole file came back with
+           success:true while the batch routes answered zero rows. */
+        assertParsableNumericFilters(filters);
       }
       
       if (filePath) {

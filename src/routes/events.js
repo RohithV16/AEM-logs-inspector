@@ -14,6 +14,7 @@ const {
 } = require('../services/httpdErrorLogService');
 const { validateFilePath, sanitizeErrorMessage } = require('../utils/files');
 const { isSafeRegex } = require('../utils/regex');
+const { assertParsableNumericFilters } = require('../utils/filters');
 const { parseTimestampAsUtc } = require('../utils/dates');
 
 /* A bound that cannot be parsed used to be dropped, so a bad from/to returned
@@ -76,6 +77,12 @@ function createEventsRouter() {
       assertParsableDateBound(endDate, 'end date');
       assertParsableDateBound(from, 'from date');
       assertParsableDateBound(to, 'to date');
+      /* Same rule for the numeric predicates (see utils/filters): an
+         unreadable status/latency bound used to be dropped here too. */
+      assertParsableNumericFilters({
+        status, httpStatus, minTime, minResponseTime, maxTime, maxResponseTime,
+        minTtfb, maxTtfb, minTtlb, maxTtlb
+      });
 
       const isBlank = (value) => value === undefined || value === null || String(value).trim() === '';
       const fromBound = isBlank(from) ? startDate : from;

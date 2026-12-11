@@ -564,6 +564,22 @@ Known keys still outside the allowlist: the `ip` alias of `clientIp` that
 `/api/raw-events` accepts. Normalising the body once, or deriving the key set
 from the matcher, would stop the fifth instance.
 
+They also disagree about precedence when a request carries both spellings of a
+pair — the case `normalizeFilterAliases()` decided (`an explicitly supplied
+canonical value (even an empty one) wins`) and the batch did not. Sweep #66:
+`POST /api/filter {filters: {status: 500, httpStatus: 404}}` on
+`batch_nested_alias_access.log` answers 1 request with `statuses {"500":1}`,
+while `POST /api/export/csv {mode:"batch", input:[batch_nested_alias_access.log,
+cdn_2026-03-29.log], status:500, httpStatus:404}` answers the two 404 rows
+(`buildBatchFiltersFromBody` builds `status: httpStatus || status`) and the same
+body with `filters:{status:500}, httpStatus:404` splits the same way. The
+single-file routes are not even self-consistent: `/api/raw-events` reads
+`status: httpStatus || status` and `country: clientCountry || country` in the
+request and CDN branches but `cache: cacheStatus || cache` in the dispatcher
+branch and `cache: cache || cacheStatus` in the CDN branch. The dashboard sends
+each pair once (or both with the same value), so no user hits this today; the
+decision — and the one normaliser that enforces it — is what is missing.
+
 ### IMP-12 · Aggregates are keyed globally, not per log type
 
 `aggregatedStats` merges `methods`/`statuses`/`clientIps`/`pods` across types, so

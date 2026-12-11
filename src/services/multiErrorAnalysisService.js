@@ -5,6 +5,7 @@ const { buildFilterOptionsFromStats, buildCorrelationData } = require('./correla
 const { extractExceptionNames } = require('./errorLogService');
 const { normalizeMessage } = require('../grouper');
 const { parseTimestampAsUtc } = require('../utils/dates');
+const { assertParsableNumericFilters } = require('../utils/filters');
 const { categorizeError } = require('../categorizer');
 const {
   analyzeBatch,
@@ -390,7 +391,7 @@ function buildBatchFiltersFromBody(body = {}) {
     code
   } = body;
 
-  return overlayFilters({ ...(filters || {}) }, {
+  const merged = overlayFilters({ ...(filters || {}) }, {
     advancedRules,
     search,
     level,
@@ -442,6 +443,13 @@ function buildBatchFiltersFromBody(body = {}) {
     minTtlb,
     maxTtlb
   });
+
+  /* The batch matcher compares a NaN bound against every row, so an
+     unreadable `status`/`minTime` answered zero rows with success:true while
+     the single-file routes returned the whole file. Report it instead, the
+     same way assertParsableDateBounds() reports an unreadable date. */
+  assertParsableNumericFilters(merged);
+  return merged;
 }
 
 async function resolveBatchSources(input) {

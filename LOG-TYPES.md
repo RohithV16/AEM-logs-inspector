@@ -261,6 +261,14 @@ and merged hours 00–09 of a request log into one bucket.
   batch route: /api/raw-events used to read only `from`/`to`, so a
   `startDate` bound (or a bad one) was dropped while /api/filter and the batch
   pages applied or rejected it.
+- Numeric predicates are reported the same way: `status`/`httpStatus`,
+  `minTime`/`minResponseTime`, `maxTime`/`maxResponseTime` and the CDN
+  `minTtfb`/`maxTtfb`/`minTtlb`/`maxTtlb` bounds must read as numbers. A value that
+  cannot (`status: "5xx"`) used to be dropped by the single-file filters, which
+  returned the whole file with `success:true`, while the batch matcher compared
+  the resulting NaN against every row and answered zero rows. Every route now
+  fails the request with `Invalid status code` / `Invalid minimum response
+  time` … instead of answering a verdict it did not compute.
 - The merged timeline sorts by real instants: zone-less CLF dispatcher stamps
   (`29/Nov/2022:07:35:17`) are read as UTC like zone-less ISO, instead of
   falling to epoch 0 and dragging hours-apart events into one incident.
