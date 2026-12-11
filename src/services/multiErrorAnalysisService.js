@@ -335,7 +335,10 @@ function buildBatchFiltersFromBody(body = {}) {
     cacheStatus,
     clientIp,
     farm,
-    filterAction
+    filterAction,
+    module,
+    errorCode,
+    code
   } = body;
 
   return overlayFilters({ ...(filters || {}) }, {
@@ -378,6 +381,11 @@ function buildBatchFiltersFromBody(body = {}) {
     clientIp,
     farm,
     filterAction,
+    // Same omission as the three above: the httpderror chips (modules,
+    // errorCodes) are published by the filtered summary and selected in the
+    // dashboard, but only their `filters` copy reached the matcher.
+    module,
+    errorCode: errorCode || code,
     pop,
     host,
     minTtfb,

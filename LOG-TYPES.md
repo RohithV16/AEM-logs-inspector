@@ -224,7 +224,8 @@ and merged hours 00–09 of a request log into one bucket.
   (`29/Nov/2022:07:35:17`) are read as UTC like zone-less ISO, instead of
   falling to epoch 0 and dragging hours-apart events into one incident.
 - Every filter option the batch publishes is honoured by the batch matcher:
-  `pod`, `clientIp`, `farm`, `filterAction`, `method`, `status`, `cache`
+  `pod`, `clientIp`, `farm`, `filterAction`, `module`, `errorCode` (`code`),
+  `method`, `status`, `cache`
   (`cacheStatus`), `country`, `pop`, `host`, `sourceFile`, `hourOfDay`, `level`,
   `logger`, `thread`, `package`, `exception`, `category`, `minTime`/`maxTime`
   (aliases of `minResponseTime`/`maxResponseTime`). The free-text `search`

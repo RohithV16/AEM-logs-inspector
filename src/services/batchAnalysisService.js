@@ -666,6 +666,15 @@ function buildBatchEventMatcher(filters = {}) {
   const clientIp = String(filters.clientIp || '').trim();
   const farm = String(filters.farm || '').trim();
   const filterAction = String(filters.filterAction || '').trim();
+  /* filterOptions advertises the httpderror `modules`/`errorCodes` buckets
+     (LOG-TYPES.md §6) and the dashboard's batch panel populates the module and
+     error-code selects from them, but the matcher had no branch for either key
+     — nor for the `code` alias the panel also sends — so any selection came
+     back with every row and success:true. The single-file view
+     (buildHttpdErrorFilter) compares module case-insensitively and the code
+     case-insensitively, with "all" meaning no filter; do the same here. */
+  const module = String(filters.module || '').trim();
+  const errorCode = String(filters.errorCode || filters.code || '').trim();
   const cache = String(filters.cache || filters.cacheStatus || '').trim();
   const country = String(filters.country || '').trim();
   const pop = String(filters.pop || '').trim();
@@ -736,6 +745,8 @@ function buildBatchEventMatcher(filters = {}) {
     if (clientIp && event.clientIp !== clientIp) return false;
     if (farm && event.farm !== farm) return false;
     if (filterAction && String(event.filterAction || event.action || '').toUpperCase() !== filterAction.toUpperCase()) return false;
+    if (module && module.toUpperCase() !== 'ALL' && String(event.module || '').toLowerCase() !== module.toLowerCase()) return false;
+    if (errorCode && errorCode.toUpperCase() !== 'ALL' && String(event.errorCode || '').toUpperCase() !== errorCode.toUpperCase()) return false;
     if (cache && event.cache !== cache) return false;
     if (country && event.clientCountry !== country) return false;
     if (pop && event.pop !== pop) return false;

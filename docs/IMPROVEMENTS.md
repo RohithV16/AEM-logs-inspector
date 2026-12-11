@@ -109,23 +109,24 @@ although the batch matcher publishes `clientIp` and CDN events can carry one.
 Deferred: the CDN panel does not offer an IP filter, so nothing is visibly
 broken; adding it invents semantics for a field the CDN dataset rarely has.
 
-### IMP-06 · Batch matcher has no `renderer` / `module` / `errorCode` branch
+### IMP-06 · Batch matcher has no `renderer` branch
 
-A mixed batch publishes `httpderror.clientIps/modules/errorCodes` chips (and,
-since sweep #51, so does `/api/filter/batch` for a dispatcher/httpderror batch —
-`renderers` included), but `buildBatchEventMatcher` has no
-`renderer`/`module`/`errorCode` branch and `buildBatchFiltersFromBody` does not
-forward them, so selecting one returns every row with `success:true`.
+A dispatcher batch (and a mixed batch) publishes `filterOptions.renderers`, but
+`buildBatchEventMatcher` has no `renderer` branch and `buildBatchFiltersFromBody`
+does not forward it, so `POST /api/filter/batch {input: dispatcher logs,
+renderer:"9"}` returns all 9 rows with `success:true` — a value no row carries.
 
-Evidence: `POST /api/filter/batch {input: dispatcher_httpderror.log + apache_error.log}`
-now offers `filterOptions.errorCodes = ["AH00094","AH00292","AH00898"]`, yet
-`POST /api/filter/batch {input: …, filters:{errorCode:"AH00898"}}` and the same
-key at the top level both return `summary.totalEvents` 4 (all rows).
+Evidence (sweep #52): `POST /api/filter/batch {input: dispatcher_aemdispatcher.log
++ dispatcher_cm_cd.log, renderer:"9"}` → `summary.totalEvents` 9; only 6 rows
+carry `renderer:"0"`.
 
-Deferred: `inferBatchLogType` routes an httpderror-only batch to its per-type
-filter panel (`/api/filter`, which does honour `module`/`errorCode`); the gap
-only shows in a mixed batch and on the batch filter panel, which does not render
-these chips yet. Confirm that UI exposes them before adding the branches.
+Deferred: nothing in the UI offers a renderer filter and `buildDispatcherFilter`
+(single-file `/api/filter`) does not read `renderer` either, so adding the batch
+branch alone would invent a filter that only one route honours. Decide whether
+renderers become a real filter dimension (batch matcher + single-file filter +
+panel select) or stop being published as a chip. `module`/`errorCode` had the
+same gap and are fixed (sweep #52), because both have panel controls and
+single-file predicates.
 
 ### IMP-07 · Mixed batches merge two pod namespaces into `requestOptions().pods`
 
@@ -190,10 +191,9 @@ dispatcher_cm_cd.log, farm:"publishfarm"}` → `summary.totalEvents` 9 (all rows
 while `filters:{farm}` → 6; same for `clientIp` on `/api/raw-events/batch` (5 vs
 1) and for the CSV export (9 rows vs 6).
 
-Known keys still outside the allowlist: `module`/`errorCode` (the matcher has no
-branch yet — IMP-06) and the `ip` alias of `clientIp` that `/api/raw-events`
-accepts. Normalising the body once, or deriving the key set from the matcher,
-would stop the fifth instance.
+Known keys still outside the allowlist: the `ip` alias of `clientIp` that
+`/api/raw-events` accepts. Normalising the body once, or deriving the key set
+from the matcher, would stop the fifth instance.
 
 ### IMP-12 · Aggregates are keyed globally, not per log type
 

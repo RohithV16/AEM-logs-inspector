@@ -88,6 +88,37 @@ describe('batch filterOptions publish the buckets the matcher honours', () => {
     expect(options.httpderror.errorCodes).toEqual(['AH00292', 'AH00898']);
   });
 
+  /*
+   * Publishing the bucket is only half the contract: the chips the payload
+   * advertises are the values the matcher must accept. modules/errorCodes are
+   * built by collectTypeStats() (5ff623a), and the dashboard populates
+   * httpdModuleFilter/httpdErrorCodeFilter from them for a batch, but
+   * buildBatchEventMatcher() had no branch for either key (nor for the
+   * dashboard's `code` alias), so any selection returned every row with
+   * success:true while /api/raw-events filtered on the same values.
+   */
+  test('the httpderror module/errorCode chips filter the batch like the single-file view', async () => {
+    const byModule = await postJson('/api/filter/batch', { input: HTTPD_ERROR, filters: { module: 'proxy' } });
+    expect(byModule.summary.totalEvents).toBe(2);
+
+    const byModuleTopLevel = await postJson('/api/filter/batch', { input: HTTPD_ERROR, module: 'proxy' });
+    expect(byModuleTopLevel.summary.totalEvents).toBe(2);
+
+    const byModuleCase = await postJson('/api/filter/batch', { input: HTTPD_ERROR, module: 'MPM_WORKER' });
+    expect(byModuleCase.summary.totalEvents).toBe(1);
+
+    const byCode = await postJson('/api/filter/batch', { input: HTTPD_ERROR, filters: { errorCode: 'AH00898' } });
+    expect(byCode.summary.totalEvents).toBe(2);
+
+    // The dashboard sends errorCode and its `code` alias together; either alone
+    // must select the same rows.
+    const byCodeAlias = await postJson('/api/filter/batch', { input: HTTPD_ERROR, code: 'ah00094' });
+    expect(byCodeAlias.summary.totalEvents).toBe(1);
+
+    const byCodeTopLevel = await postJson('/api/raw-events/batch', { input: HTTPD_ERROR, errorCode: 'AH00292' });
+    expect(byCodeTopLevel.total).toBe(1);
+  });
+
   test('the filtered summary offers the same chips as analyze/batch for the same input', async () => {
     const analyzed = await postJson('/api/analyze/batch', { input: DISPATCHER });
     const filtered = await postJson('/api/filter/batch', { input: DISPATCHER });
