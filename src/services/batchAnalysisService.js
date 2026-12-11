@@ -1,6 +1,6 @@
 const path = require('path');
 const {
-  detectLogType,
+  detectLogSignature,
   createLogStream,
   createRequestLogStream,
   createAccessLogStream,
@@ -789,6 +789,12 @@ async function* createNormalizedEventIterator(filePath, logType, options = {}) {
   const compact = options.compact !== false;
 
   for await (const entry of createEntryStream(filePath, logType)) {
+    /* The request stream also emits access records (both are "HTTP" lines), so a
+       shared access line would be counted twice when both formats run over the
+       same file — once here and once by the access tracker. Accept only the
+       records the stream is running for, the same guard analyzeMixedFile() uses. */
+    if (logType === 'request' && entry.type === 'access') continue;
+    if (logType === 'access' && entry.type && entry.type !== 'access') continue;
     const normalized = normalizeCorrelationEvent(entry, { filePath, logType });
 
     /* Match before stripping: the exception and free-text filters read
@@ -813,22 +819,42 @@ async function createMergedContexts(filePaths, options = {}) {
 
   for (const target of targets) {
     const filePath = target.filePath;
-    const logType = target.logType || await detectLogType(filePath);
-    const tracker = options.includeTrackers ? createSourceTracker(filePath, logType) : null;
-    const iterator = createNormalizedEventIterator(filePath, logType, {
-      matcher: options.matcher,
-      tracker,
-      compact: options.compact
-    });
-    const current = await iterator.next();
+    let detectedType = target.logType;
+    let signature = null;
+    if (!detectedType) {
+      signature = await detectLogSignature(filePath);
+      detectedType = signature.logType;
+    }
+    /* A file detected as `mixed` holds several formats, and createEntryStream()
+       has no mixed branch — it fell through to the AEM error parser, so a batch
+       of mixed_formats.log reported 1 of its 6 records while /api/analyze
+       reported all six. Expand it into one context per format, exactly the
+       contexts analyzeMixedFile() builds, so the two payloads agree. */
+    let logTypes = [detectedType];
+    if (detectedType === 'mixed') {
+      signature = signature || await detectLogSignature(filePath);
+      const presentTypes = [...new Set(signature.mixedTypes || [])]
+        .filter(type => type === 'error' || ENTRY_STREAM_FACTORIES[type]);
+      if (presentTypes.length) logTypes = presentTypes;
+    }
 
-    contexts.push({
-      filePath,
-      logType,
-      tracker,
-      iterator,
-      current
-    });
+    for (const logType of logTypes) {
+      const tracker = options.includeTrackers ? createSourceTracker(filePath, logType) : null;
+      const iterator = createNormalizedEventIterator(filePath, logType, {
+        matcher: options.matcher,
+        tracker,
+        compact: options.compact
+      });
+      const current = await iterator.next();
+
+      contexts.push({
+        filePath,
+        logType,
+        tracker,
+        iterator,
+        current
+      });
+    }
   }
 
   return contexts;

@@ -3,6 +3,8 @@ const os = require('os');
 const path = require('path');
 
 const { analyzeAllInOnePass } = require('../../src/services/errorLogService');
+const { analyzeBatch } = require('../../src/services/batchAnalysisService');
+const { analyzeResolvedLogFile } = require('../../src/services/logAnalysisService');
 const {
   analyzeLogBatch,
   analyzeLogBatchFilters,
@@ -190,6 +192,27 @@ describe('multi-error analysis helpers', () => {
     expect(filtered.logTypes).toMatchObject({ cdn: 1 });
     expect(page.total).toBe(1);
     expect(page.events[0].logType).toBe('cdn');
+  });
+
+  test('a mixed-format file contributes every record to a batch, like the single-file analysis', async () => {
+    const mixedFile = path.join(__dirname, '..', 'fixtures', 'mixed_formats.log');
+    const single = await analyzeResolvedLogFile(mixedFile);
+    const batched = await analyzeBatch([mixedFile]);
+
+    expect(single.payload.summary.totalEvents).toBe(6);
+    expect(batched.summary.totalEvents).toBe(6);
+    expect(batched.summary.byType.error.events).toBe(1);
+    expect(batched.summary.byType.request.events).toBe(1);
+    expect(batched.summary.byType.cdn.events).toBe(1);
+    expect(batched.sources.map(source => source.logType).sort())
+      .toEqual(['access', 'cdn', 'dispatcher', 'error', 'httpderror', 'request']);
+
+    const other = writeTempFile(tempDir, 'mixed_batch_other_error.log', [
+      '16.03.2026 14:30:15.123 [qtp-1] *ERROR* [com.example.A] Failed request'
+    ].join('\n'));
+    const result = await analyzeLogBatch([mixedFile, other], {});
+    expect(result.summary.totalFiles).toBe(2);
+    expect(result.summary.totalEvents).toBe(7);
   });
 
   test('analyzeAllInOnePass returns package-scoped pod and exception counts', async () => {

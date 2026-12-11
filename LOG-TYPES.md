@@ -135,7 +135,10 @@ A file that mixes dialects is analysed **per record**: every parser's stream
 skips lines it does not own, so each of the six runs over the file and every
 record is counted by the parser that understands it. The payload carries
 `logType: 'mixed'`, `mixedFile: true`, per-format `summary.byType` and one
-`sources` entry per format, and the CLI prints a "Mixed File Summary". The floor
+`sources` entry per format, and the CLI prints a "Mixed File Summary". The batch
+view (`/api/analyze/batch`) expands the same file into one context per format, so
+a batch that contains a mixed file reports the same records and per-format
+buckets as `/api/analyze` does for it. The floor
 is 10 % of the sampled lines — one stray foreign record in a long file stays a
 single-type analysis with no warning. Before this, the minority rows were
 dropped (and, for a while, dropped silently). Inside a bundle a mixed member
