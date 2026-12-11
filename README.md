@@ -260,6 +260,12 @@ JSON-formatted CDN logs with cache performance data including TTFB, TTLB, cache 
 | `POST` | `/api/cloudmanager/command-preview` | Preview download commands |
 | `WebSocket` | `/` | Real-time log tailing and analysis |
 
+`POST /api/alerts/check` accepts a **partial** `thresholds` object: every key
+left out keeps its default (`maxErrors` 50, `maxWarnings` 500,
+`maxUniqueErrors` 20 and the built-in critical loggers), so
+`{"thresholds":{"maxErrors":10}}` tightens one limit without switching the
+others off. Pass `"criticalLoggers": []` to disable the logger check.
+
 ## Cloud Manager Integration
 
 ### Setup

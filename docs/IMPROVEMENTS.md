@@ -18,6 +18,30 @@ Last updated by the 10-minute sweep; keep the headings stable so appends merge.
 
 ## Semantics that need a decision
 
+### IMP-34 · The CLI prints a fabricated `0 ms` for CDN TTFB/TTLB when no row carries timing
+
+`src/index.js` prints `Avg TTFB:       ${payload.summary.avgTtfb} ms` and the
+same for TTLB without the `formatLatency` helper the access/request branches use
+(`src/index.js:122` defines it precisely for this: "Printing 'null ms' (or a
+fabricated 0) would claim a measurement that never happened"). `analyzeCDNLog`
+sets both averages to `0` when the timing arrays are empty, so a JSON export
+with no `ttfb`/`ttlb` keys reports a measured zero latency. Issue #21 accepted
+"0 (or `n/a`)" and the unit suite pins `0` for the API, so the API side is
+settled; what is undecided is the CLI, which currently contradicts the
+access/request wording (`n/a`).
+
+Evidence: `tests/fixtures/cdn_2026-03-29.log` has no `ttfb`/`ttlb` key on either
+row, and `node src/index.js tests/fixtures/cdn_2026-03-29.log` prints
+`Avg TTFB:       0 ms` / `Avg TTLB:       0 ms`; the same CLI on
+`publish_httpdaccess_empty_request.log` (also untimed) prints
+`Avg Response Time: n/a`.
+
+Deferred: the API value is pinned by `tests/unit/aggregateGuards.test.js`
+(issue #21 decision), so the CLI cannot just print `n/a` off the summary alone;
+either the summary carries a `timed` flag or the CLI formats `0` from a missing
+timing sample differently from a real `0 ms`. A display decision, not a wrong
+row.
+
 ### IMP-32 · `/api/filter`'s CDN summary drops the hit-ratio aggregates `/api/analyze` and the batch summary publish
 
 The CDN branch of `/api/filter` (`src/routes/filter.js:221-267`) answers with
@@ -325,6 +349,29 @@ behaviour (clamp to 1, or reject with usage) is a product decision.
 
 ## Duplication and architecture
 
+### IMP-35 · Two httpderror summaries answer with different keys and level predicates
+
+`httpdErrorLogService.analyzeHttpdErrorLogFromStream` publishes
+`totalEntries/totalErrors/totalWarnings/totalNotices/totalInfo/totalDebug` plus
+`uniqueErrorCodes/uniqueClients/uniqueModules` and a `levels` map, while
+`batchAnalysisService.createSourceSummary` for the same file publishes only
+`totalErrors/totalWarnings/totalRequests/totalEvents/uniqueErrors/uniqueWarnings`
+— notices, info, debug and the code/module/client counts exist in one view and
+not the other. The level predicates differ too: the single-file counter treats
+`['warn','warning']` as a warning and `debug`/`traceN` as debug, the batch
+tracker only `level === 'warn'`.
+
+Evidence: `analyzeResolvedLogFile(tests/fixtures/apache_error_legacy_2_2.log)`
+→ `{"totalEntries":4,"totalErrors":2,"totalWarnings":1,"totalNotices":1,…,
+"uniqueClients":2}`, while `analyzeBatch([same], {})` → source summary
+`{"totalErrors":2,"totalWarnings":1,"totalRequests":0,"uniqueErrors":2,
+"uniqueWarnings":1,"totalEvents":4}`.
+
+Deferred: Apache's own tokens are `warn` and lowercase only, so no shipped
+format exposes the `warning`/`traceN` branches; the missing keys are a batch
+summary shape decision (the dashboard's batch panel never renders notice
+counts). Needs the per-type summary registry, not a sweep-sized patch.
+
 ### IMP-29 · Hand-maintained free-text field lists, one per service
 
 `buildSearchText()` (batch), `buildRequestFilter()` (request/access),
@@ -447,6 +494,24 @@ The endpoint validates nothing from the request and always answers success; no
 dashboard caller. Either implement it against the posted path or remove it.
 
 ## Tests and observability
+
+### IMP-36 · `src/index.js` is 28 % covered: every CLI printing branch but httpderror is untested
+
+The two sweeps before this one both changed `src/index.js` (the httpderror
+heading, the bundle exit code) and the only test that touches the file asserts a
+helper's return value; the renderers that a scripted user actually reads —
+bundle, access, request, CDN, dispatcher — never execute, and neither do
+`runCloudManagerAnalysis` / `runCloudManagerTail`.
+
+Evidence: `npx jest --coverage` → `src/index.js | 28.39 | 22.22 | 17.39 | 29.69
+| 29,48,76-117,122-131,135-162,166-187,191-201,205-218,273-426,431`; a heading
+that claims a level the rows do not have (the `8bf2589` defect) is invisible to
+the suite until a human reads the output.
+
+Deferred: an output test needs `child_process` spawns against a fixture per log
+type, or the printing functions exported and fed a payload — the cheap shape is
+the latter, but exporting the six branches is a small refactor this sweep does
+not do while `printAnalysisPayload` is being edited for defects.
 
 ### IMP-33 · Files over 50 MB run through `worker_threads`, a path no test executes
 
