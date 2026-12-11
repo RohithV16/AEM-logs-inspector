@@ -56,7 +56,7 @@ A Node.js tool for analyzing Adobe Experience Manager (AEM) logs. Provides both 
 
 ### Filtering & Search
 - Filter by date range, logger, thread, or regex
-- Free-text search reads the fields a row displays (message, logger, thread, URL, method, status, client IP, pod, user agent) on both the single-file and the batch views
+- Free-text search reads the fields a row displays (timestamp, message, logger, thread, URL, method, status, client IP, pod/instance id, user agent) on both the single-file and the batch views
 - Category-based filtering
 - Safe regex validation to prevent catastrophic backtracking
 - Advanced search builder with multiple rule types

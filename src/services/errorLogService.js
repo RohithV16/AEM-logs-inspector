@@ -381,7 +381,21 @@ function buildEntryFilter(filters = {}) {
       return false;
     }
     if (searchRegex) {
-      const searchText = [entry.message, entry.logger, entry.threadName, entry.stackTrace]
+      /* The row header renders `timestamp` and the row carries the Cloud
+         Manager instance id (`instanceId`; the batch event calls it `pod`) in
+         its chip and JSON pane, and buildSearchText searches both. The filter
+         read message/logger/thread/stack only, so a date fragment or an
+         instance id selected the rows in the batch table and the CSV and
+         returned none here with success:true. */
+      const searchText = [
+        entry.message,
+        entry.logger,
+        entry.threadName,
+        entry.stackTrace,
+        entry.timestamp,
+        entry.instanceId,
+        entry.pod
+      ]
         .filter(Boolean).join(' ');
       if (!searchRegex.test(searchText)) {
         if (process.env.DEBUG_FILTERS) console.log('Mismatch: search');

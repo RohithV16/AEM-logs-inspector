@@ -240,6 +240,7 @@ function buildCDNFilter(filters = {}) {
        buildSearchText. Search the same content the batch does. */
     if (searchTerm) {
       const searchText = [
+        entry.timestamp,
         entry.url,
         entry.method,
         entry.status,

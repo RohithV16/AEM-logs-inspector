@@ -24,6 +24,16 @@ describe('CDN free-text search filters the rows it is given', () => {
     expect((await countAndExtractCDNEntries(CDN, { search: 'zzzz' })).total).toBe(0);
   });
 
+  /* The CDN row header renders `evt.timestamp` (the JSON pane repeats it) and
+     the batch matcher searches it, so a date fragment selected every batch row
+     and no single-file row. */
+  test('a date fragment of the displayed timestamp is searchable', async () => {
+    const single = await countAndExtractCDNEntries(CDN, { search: '2026-03-29' });
+    const batch = await collectBatchEvents([CDN], { search: '2026-03-29' });
+    expect(single.total).toBe(2);
+    expect(single.total).toBe(batch.length);
+  });
+
   test('the single-file count agrees with the batch count for the same term', async () => {
     for (const term of ['HIT', '200', 'GB', 'text/html', 'content/page', 'zzzz']) {
       const single = await countAndExtractCDNEntries(CDN, { search: term });

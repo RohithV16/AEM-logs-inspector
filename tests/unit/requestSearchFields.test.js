@@ -43,6 +43,16 @@ describe('request/access free-text search reads the fields the row displays', ()
     expect(total).toBe(0);
   });
 
+  /* The row header renders `evt.timestamp` (and the JSON pane repeats it), and
+     the batch matcher searches the normalized timestamp, so a date or time
+     fragment matched every batch row and none of the single-file rows. */
+  test('a date fragment of the displayed timestamp is searchable', async () => {
+    const single = await countAndExtractRequestEntries(FIXTURE, { search: '2026-03-29' });
+    const batch = await collectBatchEvents([FIXTURE], { search: '2026-03-29' });
+    expect(single.total).toBe(3);
+    expect(single.total).toBe(batch.length);
+  });
+
   test('a URL search does not let the `-` request records slip through', async () => {
     const { total } = await countAndExtractRequestEntries(EMPTY_REQUEST, { search: 'site.html' });
     expect(total).toBe(1);

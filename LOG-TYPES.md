@@ -235,17 +235,22 @@ and merged hours 00–09 of a request log into one bucket.
   single-file httpderror search already read, and the `pod` (Cloud Manager
   instance id) the row's JSON pane renders — a batch search for a pod used to
   return no rows while the single-file httpderror view matched the same text.
-  The single-file request/access view searches the same content: `method`,
-  `url`, `status`, `responseTime`, `clientIp`, `pod`, `host`, `cache`,
+  The single-file request/access view searches the same content: `timestamp`,
+  `method`, `url`, `status`, `responseTime`, `clientIp`, `pod`, `host`, `cache`,
   `userAgent`, `requestId` and the CDN/tenant fields. It used to compare the
-  term with `entry.url` only, so a search for a pod, an IP or a status the row
-  renders returned none while the batch returned the row — and a record whose
-  request line is `"-"` skipped the comparison altogether, so a term no field
-  contained still listed it. The single-file CDN view now searches `url`,
-  `method`, `status`, `cache`, `clientIp`, `country`, `pop`, `host`,
-  `requestId`, `userAgent` and `contentType`; `buildCDNFilter` used to accept
-  `search` and ignore it, so a CDN search returned the whole file with
-  `success:true` while the batch filtered the same rows.
+  term with `entry.url` only, so a search for a pod, an IP, a status or the
+  timestamp the row header renders returned none while the batch returned the
+  row — and a record whose request line is `"-"` skipped the comparison
+  altogether, so a term no field contained still listed it. The single-file
+  error view searches the displayed timestamp and the instance id
+  (`instanceId`/`pod`) too; it read only message/logger/thread/stack, so a date
+  fragment or an instance id matched in the batch table and the CSV and
+  returned no rows from `/api/raw-events`. The single-file CDN view now
+  searches `timestamp`, `url`, `method`, `status`, `cache`, `clientIp`,
+  `country`, `pop`, `host`, `requestId`, `userAgent` and `contentType`;
+  `buildCDNFilter` used to accept `search` and ignore it, so a CDN search
+  returned the whole file with `success:true` while the batch filtered the same
+  rows.
 - The batch page reports `levelCounts` for the level-agnostic filter set, like
   the single-file page and `/api/raw-events/multi-error`: the level tabs stay a
   partition of every matching row while the table pages only the selected

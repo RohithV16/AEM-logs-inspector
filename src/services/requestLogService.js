@@ -288,6 +288,7 @@ function buildRequestFilter(filters = {}) {
          `search && entry.url &&` guard let every URL-less row through, so a
          search matched rows that did not contain the term). */
       const searchText = [
+        entry.timestamp,
         entry.url,
         entry.method,
         entry.status,
