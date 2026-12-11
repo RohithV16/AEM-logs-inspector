@@ -18,6 +18,26 @@ Last updated by the 10-minute sweep; keep the headings stable so appends merge.
 
 ## Semantics that need a decision
 
+### IMP-41 · A mixed file's batch payload counts it as one file in every format bucket
+
+`/api/analyze/batch` (and now the single-file mixed payload, which reuses the batch
+shape) expands a mixed file into one context per format, so `finalizeBatchPayload()`
+increments `summary.byType[type].files` once per format: one file with six formats
+reports `totalFiles: 1` but `sum(byType.files) === 6`, and `sources` holds six
+entries whose `fileName` is the same file. A batch of two mixed files lists each
+name six times in the source table.
+
+Evidence: `analyzeBatch(['tests/fixtures/mixed_formats.log'])` →
+`summary.totalFiles 1`, `byType` six buckets each `{files: 1, events: 1}`,
+`sources.length 6` (request, access, cdn, dispatcher, error, httpderror), all
+`fileName: "mixed_formats.log"`.
+
+Deferred: `files` currently means "files containing this type", which is honest per
+bucket but breaks the sum-equals-`totalFiles` invariant the batch summary was
+written to keep, and the source table has no per-file grouping. Deciding whether
+the mixed view groups by file (one `sources` row, a per-format column) or keeps one
+row per format is the same decision IMP-38 and IMP-39 wait on.
+
 ### IMP-38 · The dashboard has no mixed-format view
 
 A mixed file now analyses per record and the CLI prints a per-format summary, but
@@ -530,7 +550,9 @@ large concatenated log.
 Evidence: wrapping `fs.createReadStream` and analysing
 `tests/fixtures/mixed_formats.log` counts **7** opens of the same path (1 for the
 detection sample + 6 format passes), and the progress callback fires
-`{completedFiles: 1…6, totalFiles: 6}` for a single file.
+`{completedFiles: 1…6, totalFiles: 6}` for a single file. A batch that contains the
+same file now takes the same one-pass-per-format path (`createMergedContexts()`),
+plus one detection read per batch target.
 
 Deferred: a single pass that tries every parser per line needs a shared
 "which parser owns this line" mapper (the same ownership table the detector uses)
