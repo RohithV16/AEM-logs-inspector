@@ -566,6 +566,13 @@ async function analyzeLogBatchFilters(input, filters = {}) {
     const result = await analyzeMergedErrorFiltersFromBatch(sources, filters);
     return {
       ...result,
+      /* LOG-TYPES.md §6: a member of the batch that detection could not type is
+         counted by summary.failedFiles on every batch route, like a bundle
+         counts the members it could not analyse. The analysis payload did; this
+         one left summary without the key, so a client counting failed members
+         read `undefined` here and `0` on /api/analyze/batch for the same clean
+         batch. */
+      summary: { ...result.summary, failedFiles: unsupportedSources.length },
       logType: 'batch',
       mode: 'batch',
       batchLogType,
@@ -583,7 +590,8 @@ async function analyzeLogBatchFilters(input, filters = {}) {
     totalEvents: events.length,
     totalRequests: stats.totalRequests,
     totalErrors: stats.totalErrors,
-    totalWarnings: stats.totalWarnings
+    totalWarnings: stats.totalWarnings,
+    failedFiles: unsupportedSources.length
   };
 
   return {
@@ -657,7 +665,11 @@ async function getLogBatchPage(input, body = {}) {
         totalEvents: pageResult.total,
         totalRequests: stats.totalRequests,
         totalErrors: stats.totalErrors,
-        totalWarnings: stats.totalWarnings
+        totalWarnings: stats.totalWarnings,
+        /* LOG-TYPES.md §6: the same count the analysis and filter payloads
+           publish, so a client reading summary.failedFiles on the paged batch
+           does not read `undefined` for a batch it was told had a warning. */
+        failedFiles: unsupportedSources.length
       })
     };
   }

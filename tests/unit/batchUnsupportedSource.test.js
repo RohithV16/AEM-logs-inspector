@@ -77,6 +77,30 @@ describe('an unsupported batch member is refused, not half-parsed', () => {
     expect(source.warning).toMatch(/only 1 of 6/);
   });
 
+  test('the filtered and paged batch summaries count the same failed member', async () => {
+    /* LOG-TYPES.md §6: on /api/analyze/batch, /api/filter/batch and
+       /api/raw-events/batch the unsupported member is counted by
+       `summary.failedFiles`. Only the analysis payload did: the two streaming
+       routes reported `warnings`/`unsupportedSources` but left a summary whose
+       totalFiles counted the file while nothing said how many were unreadable,
+       so a client reading summary.failedFiles saw undefined on two of three
+       routes for the same batch. */
+    const input = [ERROR_LOG, NOTES];
+    const analysed = await analyzeLogBatch(input);
+    const filtered = await analyzeLogBatchFilters(input, {});
+    const page = await getLogBatchPage(input, { perPage: 50 });
+
+    expect(analysed.summary.failedFiles).toBe(1);
+    for (const payload of [filtered, page]) {
+      expect(payload.summary.totalFiles).toBe(2);
+      expect(payload.summary.failedFiles).toBe(1);
+    }
+
+    // And a fully supported batch still says zero, not undefined.
+    const clean = await analyzeLogBatchFilters([ERROR_LOG, path.join(FIXTURES, 'aemerror_iso_offset.log')], {});
+    expect(clean.summary.failedFiles).toBe(0);
+  });
+
   test('a batch of only unsupported files answers no rows and both reasons', async () => {
     const plain = path.join(FIXTURES, 'plain_text.log');
     const result = await analyzeLogBatch([NOTES, plain]);
