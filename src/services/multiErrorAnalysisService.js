@@ -305,7 +305,10 @@ function buildBatchFiltersFromBody(body = {}) {
     maxTtfb,
     minTtlb,
     maxTtlb,
-    cacheStatus
+    cacheStatus,
+    clientIp,
+    farm,
+    filterAction
   } = body;
 
   return overlayFilters({ ...(filters || {}) }, {
@@ -339,6 +342,15 @@ function buildBatchFiltersFromBody(body = {}) {
        success:true while /api/filter and /api/raw-events filtered. */
     cache: cache || cacheStatus || (filters || {}).cacheStatus,
     country: clientCountry || country,
+    /* The matcher has branches for `clientIp`, `farm` and `filterAction`, and
+       the batch payload advertises `clientIps`/`farms`/`filterActions` as chips,
+       but only the `filters` copy of those keys reached it: a top-level
+       selection (the spelling /api/raw-events accepts) was dropped, so
+       /api/filter/batch, /api/raw-events/batch and the export returned every row
+       with success:true. Forward them like the other top-level filters. */
+    clientIp,
+    farm,
+    filterAction,
     pop,
     host,
     minTtfb,
