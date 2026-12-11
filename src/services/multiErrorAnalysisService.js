@@ -91,7 +91,13 @@ function createEmptyTypeStats() {
     threads: {},
     packages: {},
     exceptions: {},
-    categories: {}
+    categories: {},
+    levels: {},
+    farms: {},
+    renderers: {},
+    filterActions: {},
+    modules: {},
+    errorCodes: {}
   };
 }
 
@@ -158,11 +164,32 @@ function collectTypeStats(stats, event) {
         incrementBucket(stats.categories, categorizeError(message, event.logger || ''));
       }
     }
-  } else if (event.logType === 'dispatcher' || event.logType === 'httpderror') {
+  } else if (event.logType === 'dispatcher') {
     // Log-level severity, the same definition the per-source trackers use.
     const level = String(event.level || '').toUpperCase();
     if (['ERROR', 'CRIT', 'ALERT', 'EMERG'].includes(level)) stats.totalErrors++;
     else if (level === 'WARN') stats.totalWarnings++;
+    /* LOG-TYPES.md §6 publishes these per-type buckets and the batch matcher
+       reads farm/filterAction, but the filtered summary only counted levels:
+       /api/filter/batch returned farms/filterActions/renderers/cacheStatuses/
+       levels as empty arrays for rows it had just counted, while /api/analyze/
+       batch returned them for the same input. */
+    incrementBucket(stats.levels, level);
+    incrementBucket(stats.farms, event.farm);
+    incrementBucket(stats.renderers, event.renderer);
+    incrementBucket(stats.filterActions, String(event.filterAction || event.action || '').toUpperCase());
+    incrementBucket(stats.cacheStatuses, event.cache);
+  } else if (event.logType === 'httpderror') {
+    const level = String(event.level || '').toLowerCase();
+    if (['emerg', 'alert', 'crit', 'error'].includes(level)) stats.totalErrors++;
+    else if (level === 'warn') stats.totalWarnings++;
+    // Same omission as the dispatcher branch: the documented httpderror
+    // buckets (modules/errorCodes/clientIps/levels) never reached the filtered
+    // summary, so the chips and the matcher disagreed on the same rows.
+    incrementBucket(stats.levels, level);
+    incrementBucket(stats.modules, event.module);
+    incrementBucket(stats.errorCodes, event.errorCode);
+    incrementBucket(stats.clientIps, event.clientIp);
   }
   /* An HTTP status is not a log error. Deriving totalErrors from status >= 400
      here made /api/filter/batch invent errors for an access batch that

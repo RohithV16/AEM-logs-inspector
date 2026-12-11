@@ -179,6 +179,10 @@ per-type buckets:
 - `httpderror`: `modules`, `errorCodes`, `clientIps`, `levels`
 - `access`: `methods`, `statuses`, `clientIps`, `urls`
 
+The filtered batch summary (`/api/filter/batch`, `/api/raw-events/batch`) builds
+`filterOptions` from the same buckets, so a dispatcher or httpderror batch
+offers the farms/modules/errorCodes it counted instead of an empty list.
+
 `summary.byType` has a bucket for every definition in the registry, so
 `byType.dispatcher.events` is no longer `undefined`. Correlation events carry
 `farm`, `renderer`, `filterAction`, `filterPath`, `module`, `errorCode`,

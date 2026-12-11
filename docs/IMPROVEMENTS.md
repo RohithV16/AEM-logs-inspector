@@ -109,16 +109,23 @@ although the batch matcher publishes `clientIp` and CDN events can carry one.
 Deferred: the CDN panel does not offer an IP filter, so nothing is visibly
 broken; adding it invents semantics for a field the CDN dataset rarely has.
 
-### IMP-06 · Batch matcher has no `module` / `errorCode` branch
+### IMP-06 · Batch matcher has no `renderer` / `module` / `errorCode` branch
 
-A mixed batch publishes `httpderror.clientIps/modules/errorCodes` chips, but
-`buildBatchEventMatcher` has no `module`/`errorCode` branch, so selecting one
-would return every row.
+A mixed batch publishes `httpderror.clientIps/modules/errorCodes` chips (and,
+since sweep #51, so does `/api/filter/batch` for a dispatcher/httpderror batch —
+`renderers` included), but `buildBatchEventMatcher` has no
+`renderer`/`module`/`errorCode` branch and `buildBatchFiltersFromBody` does not
+forward them, so selecting one returns every row with `success:true`.
+
+Evidence: `POST /api/filter/batch {input: dispatcher_httpderror.log + apache_error.log}`
+now offers `filterOptions.errorCodes = ["AH00094","AH00292","AH00898"]`, yet
+`POST /api/filter/batch {input: …, filters:{errorCode:"AH00898"}}` and the same
+key at the top level both return `summary.totalEvents` 4 (all rows).
 
 Deferred: `inferBatchLogType` routes an httpderror-only batch to its per-type
-filter panel (`/api/filter`, which does honour them); the gap only shows in a
-mixed batch. Confirm the mixed-batch UI exposes those chips before adding
-branches.
+filter panel (`/api/filter`, which does honour `module`/`errorCode`); the gap
+only shows in a mixed batch and on the batch filter panel, which does not render
+these chips yet. Confirm that UI exposes them before adding the branches.
 
 ### IMP-07 · Mixed batches merge two pod namespaces into `requestOptions().pods`
 
