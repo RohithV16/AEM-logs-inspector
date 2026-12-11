@@ -104,7 +104,7 @@ Manager program, environment, tenant or capture.
 | `.zip` with no log members | loud error, stable on rerun | `archive.test.js` |
 | Corrupt/truncated `.gz`, corrupt `.zip` | loud error, exit 1 | `cliBundleExit.test.js` |
 | Uppercase `.GZ` / `.LOG` | parsed | `gzipExtensionCase.test.js` |
-| A file mixing dialects | analysed as the majority type, **warning names the losing parser** | `formatEdgeCases.test.js` |
+| A file mixing dialects | every record analysed by its own parser (`logType: 'mixed'`, `byType` per format) | `mixed_formats.log`, `formatEdgeCases.test.js` |
 | Empty, whitespace-only, binary garbage | unsupported with a reason | `formatEdgeCases.test.js` (empty), `detectionScoring.test.js` (garbage) |
 
 ## Known gaps

@@ -1015,6 +1015,52 @@ async function analyzeBatch(input, filters = {}, onProgress) {
     }
   }
 
+  return finalizeBatchPayload(contexts, matchedEvents, totalFiles);
+}
+
+/**
+ * Analyses one file that holds several formats (a concatenated log). Every
+ * parser's stream already skips lines it does not own, so running each of them
+ * over the same file collects every record exactly once — no line is dropped and
+ * each type keeps its own aggregates. The payload is the batch shape, because
+ * that is what the dashboard, the CLI and the export already render for
+ * "several sources".
+ * @param {string} filePath
+ * @param {string[]} types - formats detected in the file, most common first
+ * @param {function} [onProgress]
+ */
+async function analyzeMixedFile(filePath, types = [], onProgress) {
+  const ordered = [...new Set(types)].filter(type => type === 'error' || ENTRY_STREAM_FACTORIES[type]);
+  const contexts = [];
+  const matchedEvents = [];
+
+  for (let index = 0; index < ordered.length; index++) {
+    const logType = ordered[index];
+    const tracker = createSourceTracker(filePath, logType);
+    for await (const entry of createEntryStream(filePath, logType)) {
+      /* The request stream also emits access records (both are "HTTP" lines), so
+         a shared access line would be counted twice — once here and once by the
+         access tracker. Accept only the records the stream is running for. */
+      if (logType === 'request' && entry.type === 'access') continue;
+      if (logType === 'access' && entry.type && entry.type !== 'access') continue;
+      trackSourceEntry(tracker, entry);
+      tracker.matchedEvents++;
+      matchedEvents.push(normalizeCorrelationEvent(entry, { filePath, logType }));
+    }
+    contexts.push({ filePath, logType, tracker });
+    if (onProgress) onProgress({ completedFiles: index + 1, totalFiles: ordered.length });
+  }
+
+  matchedEvents.sort((a, b) => getTimestampValue(a.timestamp) - getTimestampValue(b.timestamp));
+
+  return {
+    ...finalizeBatchPayload(contexts, matchedEvents, 1),
+    mixedFile: true,
+    mixedTypes: ordered
+  };
+}
+
+function finalizeBatchPayload(contexts, matchedEvents, totalFiles) {
   const sources = contexts.map(context => createSourceSummary(context.tracker));
   const byType = listLogTypes().reduce((acc, logType) => {
     acc[logType] = { files: 0, events: 0 };
@@ -1155,6 +1201,7 @@ async function analyzeBatch(input, filters = {}, onProgress) {
 
 module.exports = {
   analyzeBatch,
+  analyzeMixedFile,
   analyzeMergedErrorFilters,
   buildBatchEventMatcher,
   collectBatchEvents,

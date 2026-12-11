@@ -131,10 +131,15 @@ Framing is handled before the patterns: CRLF endings, a UTF-8 BOM on the first
 line, a missing final newline and blank lines between records all parse. The BOM
 used to swallow the first error record silently.
 
-A file that mixes dialects (say one error record among request lines) is analysed
-as its majority type — that is the contract — but the signature now carries a
-warning naming the parser it could not use whenever the minority matched at least
-10 % of the sampled lines. Before, the dropped rows were silent.
+A file that mixes dialects is analysed **per record**: every parser's stream
+skips lines it does not own, so each of the six runs over the file and every
+record is counted by the parser that understands it. The payload carries
+`logType: 'mixed'`, `mixedFile: true`, per-format `summary.byType` and one
+`sources` entry per format, and the CLI prints a "Mixed File Summary". The floor
+is 10 % of the sampled lines — one stray foreign record in a long file stays a
+single-type analysis with no warning. Before this, the minority rows were
+dropped (and, for a while, dropped silently).
+`tests/fixtures/mixed_formats.log` is the reference corpus for this.
 
 Record shapes that are **rejected on purpose** (each fails with
 `Unknown log format` and a reason, never a half-parsed file): unpadded

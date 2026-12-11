@@ -184,15 +184,56 @@ describe('log-format edge cases', () => {
   });
 
   describe('mixed dialects in one file', () => {
-    test('the analysis names the parser it could not use', async () => {
+    test('every record is parsed, each with its own parser', async () => {
       const file = write('mixed.log', [ERROR, REQUEST, RESPONSE]);
       const signature = await detectLogSignature(file);
 
-      // request wins on count (2 of 3), so the error row is not analysed — but
-      // it is no longer dropped in silence.
-      expect(signature.logType).toBe('request');
-      expect(signature.warning).toMatch(/also matched the error parser/);
-      expect(signature.warning).toMatch(/analysed as request only/);
+      expect(signature.logType).toBe('mixed');
+      expect(signature.supported).toBe(true);
+      expect(signature.mixedTypes.sort()).toEqual(['error', 'request']);
+
+      const { logType, payload } = await analyzeResolvedLogFile(file);
+      expect(logType).toBe('mixed');
+      expect(payload.mixedFile).toBe(true);
+      expect(payload.summary.totalEvents).toBe(2); // 1 error record + 1 request/response pair
+      expect(payload.summary.byType.error.events).toBe(1);
+      expect(payload.summary.byType.request.events).toBe(1);
+      expect(payload.sources).toHaveLength(2);
+    });
+
+    test('three formats in one file all reach the payload', async () => {
+      const cdnLine = '{"timestamp":"2026-03-29T00:00:00+0000","status":200,"method":"GET","url":"/c","cache":"HIT"}';
+      const file = write('triple.log', [ERROR, REQUEST, RESPONSE, cdnLine]);
+      const { payload } = await analyzeResolvedLogFile(file);
+
+      expect(payload.mixedFile).toBe(true);
+      expect(Object.keys(payload.summary.byType).filter(t => payload.summary.byType[t].events > 0).sort())
+        .toEqual(['cdn', 'error', 'request']);
+      expect(payload.summary.totalEvents).toBe(3);
+    });
+
+    test('an access line is counted once, not once per HTTP parser', async () => {
+      const access = '10.0.0.5 - - [29/Mar/2026:00:00:00 +0000] "GET /a HTTP/1.1" 200 12 "-" "curl" 5ms';
+      const file = write('request_and_access.log', [REQUEST, RESPONSE, access]);
+      const { payload } = await analyzeResolvedLogFile(file);
+
+      expect(payload.summary.byType.request.events).toBe(1);
+      expect(payload.summary.byType.access.events).toBe(1);
+      expect(payload.summary.totalEvents).toBe(2);
+    });
+
+    test('the committed six-format fixture is counted once per record', async () => {
+      const { payload } = await analyzeResolvedLogFile(path.join(__dirname, '..', 'fixtures', 'mixed_formats.log'));
+
+      const byType = payload.summary.byType;
+      expect(payload.mixedFile).toBe(true);
+      expect(Object.keys(byType).filter(type => byType[type].events > 0).sort())
+        .toEqual(['access', 'cdn', 'dispatcher', 'error', 'httpderror', 'request']);
+      // 1 error record (its stack lines attach) + 1 request/response pair + 4
+      // single-line records = 6 records across 6 formats.
+      expect(payload.summary.totalEvents).toBe(6);
+      expect(payload.sources).toHaveLength(6);
+      expect(payload.correlation.summary.totalEvents).toBe(6);
     });
 
     test('a lone foreign record among many does not raise the mixing warning', async () => {

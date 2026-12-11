@@ -140,6 +140,9 @@ const DETECTION_SAMPLE_LINES = 50;
 // Below this share of matching lines the signature carries a warning, so a
 // dashboard that renders almost nothing can explain itself.
 const DETECTION_MIN_MATCH_RATIO = 0.6;
+// Share of sampled lines a second format needs before the file is analysed per
+// record instead of as one type.
+const MIXED_MIN_SHARE = 0.1;
 
 const MONTH_NAMES_MAP = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 const DISPATCHER_LEVEL_MAP = {
@@ -613,15 +616,40 @@ async function detectLogSignature(filePath) {
   const runnerUp = ranked[1];
   const secondType = runnerUp ? runnerUp[0] : null;
   const secondMatches = runnerUp ? runnerUp[1] : 0;
-  const mixedSuffix = secondType && secondType !== bestType && secondMatches >= 1
-    && secondMatches / considered >= 0.1
-    ? ` ${secondMatches} of ${considered} sampled line(s) also matched the ${secondType} parser; a file that mixes log types is analysed as ${bestType} only.`
-    : '';
+
+  /* A file that holds two formats (a concatenated log) is analysed per record:
+     each parser's stream skips lines it does not own, so running all of them over
+     the file loses nothing. 10 % of the sampled lines is the floor — below it a
+     stray foreign record is not enough to justify analysing every format. */
+  const presentTypes = ranked
+    .filter(([, count]) => count > 0 && count / considered >= MIXED_MIN_SHARE)
+    .map(([type]) => type);
+  const isMixed = presentTypes.length > 1;
+
+  if (isMixed) {
+    const detail = presentTypes
+      .map(type => `${scores.counts[type]} ${type}`)
+      .join(', ');
+    return {
+      logType: 'mixed',
+      logFamily: 'mixed',
+      supported: true,
+      detectedBy: 'content',
+      unsupportedReason: '',
+      sampleLines: sampleLines.slice(0, MAX_SIGNATURE_SAMPLE_LINES),
+      matchedLines: bestMatches,
+      consideredLines: considered,
+      matchRatio,
+      warning: `This file holds several formats (${detail} of ${considered} sampled lines). Every record is analysed with its own parser.`,
+      mixedTypes: presentTypes,
+      fileName: String(filePath || '').split('/').pop() || String(filePath || '')
+    };
+  }
 
   if (bestMatches > 0 && (matchRatio >= DETECTION_MIN_MATCH_RATIO || filenameType === bestType)) {
     const warning = (matchRatio < DETECTION_MIN_MATCH_RATIO
       ? `Only ${bestMatches} of ${considered} sampled lines matched the ${bestType} parser.`
-      : '') + mixedSuffix;
+      : '');
     return buildSignatureFromLogType(bestType, 'content', sampleLines, {
       ...baseMeta,
       logFamily: familyFromScores(bestType, scores),
@@ -634,7 +662,7 @@ async function detectLogSignature(filePath) {
     // still reported: the dashboard shows the warning instead of an empty page.
     return buildSignatureFromLogType(filenameType, 'filename', sampleLines, {
       ...baseMeta,
-      warning: (`The file name suggests "${filenameType}" but only ${scores.counts[filenameType]} of ${considered} sampled lines matched that parser.` + mixedSuffix).trim()
+      warning: `The file name suggests "${filenameType}" but only ${scores.counts[filenameType]} of ${considered} sampled lines matched that parser.`
     });
   }
 

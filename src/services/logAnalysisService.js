@@ -6,6 +6,7 @@ const { analyzeCDNLog, analyzeCDNLogFromStream } = require('./cdnLogService');
 const { analyzeDispatcherLog, analyzeDispatcherLogFromStream } = require('./dispatcherLogService');
 const { analyzeHttpdErrorLog, analyzeHttpdErrorLogFromStream } = require('./httpdErrorLogService');
 const { isArchivePath, resolveArchiveTargets } = require('../utils/archive');
+const { analyzeMixedFile } = require('./batchAnalysisService');
 
 /* A Cloud Manager bundle is a handful of files; a directory of dumps can be more.
    Bounded so one archive cannot exhaust memory or a request timeout. */
@@ -28,6 +29,24 @@ async function analyzeResolvedLogFile(filePath, onProgress) {
     const error = new Error(signature.unsupportedReason);
     error.logSignature = signature;
     throw error;
+  }
+
+  /* A file holding several formats is analysed record by record. The payload is
+     the batch shape — sources are the formats present — because every consumer
+     (dashboard, CLI, export, filters) already renders that for multiple sources. */
+  if (signature.logType === 'mixed') {
+    const mixed = await analyzeMixedFile(filePath, signature.mixedTypes || [], onProgress);
+    const payload = {
+      ...mixed,
+      success: true,
+      logType: 'mixed',
+      logFamily: 'mixed',
+      supported: true,
+      detectedBy: 'content',
+      detection: { ...describeDetection(signature), mixedTypes: signature.mixedTypes || [] },
+      warning: signature.warning || ''
+    };
+    return { logType: payload.logType, logFamily: payload.logFamily, payload };
   }
 
   const { logType, logFamily, stream } = await detectLogTypeAndCreateStream(filePath, {

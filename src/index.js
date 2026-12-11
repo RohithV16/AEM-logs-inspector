@@ -131,6 +131,22 @@ function printAnalysisPayload(payload) {
     console.log('');
   }
 
+  if (payload.mixedFile) {
+    const byType = payload.summary.byType || {};
+    const formats = Object.keys(byType).filter(type => byType[type].events > 0);
+    console.log('--- Mixed File Summary ---');
+    console.log(`Formats:          ${formats.join(', ')}`);
+    console.log(`Events:           ${payload.summary.totalEvents}`);
+    console.log(`Errors:           ${payload.summary.totalErrors}`);
+    console.log(`Warnings:         ${payload.summary.totalWarnings}`);
+    console.log(`Requests:         ${payload.summary.totalRequests}`);
+    console.log('');
+    console.log('--- Formats ---');
+    formats.forEach(type => console.log(`${type}: ${byType[type].events} event(s)`));
+    console.log('');
+    return;
+  }
+
   if (payload.logType === 'bundle') {
     console.log('--- Bundle Summary ---');
     console.log(`Archive:         ${payload.archive || ''}`);

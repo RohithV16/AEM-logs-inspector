@@ -18,6 +18,32 @@ Last updated by the 10-minute sweep; keep the headings stable so appends merge.
 
 ## Semantics that need a decision
 
+### IMP-38 · The dashboard has no mixed-format view
+
+A mixed file now analyses per record and the CLI prints a per-format summary, but
+`public/app.js:handleAnalysisComplete()` only knows the six single types: with
+`logType: 'mixed'` the filter panel falls back to the error panel and no table is
+rendered, so the dashboard shows the warning toast and an empty workspace.
+
+Evidence: upload `tests/fixtures/mixed_formats.log` → payload has
+`mixedFile: true`, six `byType` buckets, and the single-file renderer draws none
+of them.
+
+Deferred: needs a per-format summary view (reuse the batch renderer's table with
+`sources` as rows), which is UI work rather than parser work.
+
+### IMP-39 · `/api/filter` and `/api/raw-events` still assume one format per file
+
+Those routes build their stream with `detectLogTypeAndCreateStream()`, which picks
+the single best-scoring parser, so on `mixed_formats.log` a `logType=error` filter
+shows only the error record while the analysis payload counts all seven.
+
+Evidence: `/api/analyze` on the fixture returns 7 events across six formats; the
+filter/raw-events views return the majority type only.
+
+Deferred: the filter routes would have to iterate the same per-format streams the
+analysis does; worth doing together with IMP-38.
+
 ### IMP-37 · Record shapes the parsers reject (documented, not yet supported)
 
 Six plausible shapes match no pattern. Each is rejected loudly, not half-parsed,
