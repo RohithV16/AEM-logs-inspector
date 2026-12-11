@@ -290,6 +290,16 @@ function trackAccessEntry(tracker, entry) {
 
 function trackDispatcherEntry(tracker, entry) {
   const level = String(entry.level || '').toUpperCase();
+  /* The per-source timeline counts `requests: entry.url ? 1 : 0` and
+     analyzeDispatcherLog() reports `totalRequests` for every record that carries
+     a method and URL, but the batch tracker never incremented it: a batch of the
+     same dispatcher file reported `totalRequests: 0` next to four events and a
+     timeline bucket saying `requests: 1`. Admission/filter records (`ALLOW` /
+     `BLOCK`, no request line) must not count, exactly as in the single-file
+     summary. */
+  if (entry.method && entry.url) {
+    tracker.totalRequests++;
+  }
   /* totalErrors/totalWarnings counted these records but never registered their
      messages, so a dispatcher-only batch reported "1 error, 0 unique" while the
      merged summary of the same events said 1 distinct message. The unique sets

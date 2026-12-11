@@ -56,8 +56,10 @@ describe('batch summary reflects the applied filters', () => {
     expect(result.summary.byType.httpderror.events).toBe(0);
     expect(result.summary.byType.dispatcher.events).toBe(result.summary.totalEvents);
 
-    // Nothing outside the kept type may contribute to the totals.
-    expect(result.summary.totalRequests).toBe(0);
+    // Nothing outside the kept type may contribute to the totals. The dispatcher
+    // file contributes one request record (its admission rows carry no request
+    // line), and that must be the batch's totalRequests.
+    expect(result.summary.totalRequests).toBe(1);
     expect(sumSource(result, 'totalEvents')).toBe(result.summary.totalEvents);
     expect(sumSource(result, 'totalErrors')).toBe(result.summary.totalErrors);
     expect(result.summary.totalErrors + result.summary.totalWarnings).toBeLessThanOrEqual(result.summary.totalEvents);
