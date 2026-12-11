@@ -36,13 +36,19 @@ Deferred: needs a per-format summary view (reuse the batch renderer's table with
 
 Those routes build their stream with `detectLogTypeAndCreateStream()`, which picks
 the single best-scoring parser, so on `mixed_formats.log` a `logType=error` filter
-shows only the error record while the analysis payload counts all seven.
+shows only the error record while the analysis payload counts all six records.
 
-Evidence: `/api/analyze` on the fixture returns 7 events across six formats; the
-filter/raw-events views return the majority type only.
+The same missing row list reaches the bundle payload: a member that analyses as
+mixed contributes `rows` (its record count) but nothing to `results`, so a bundle
+whose only member is `mixed_formats.log` reports `files[0].rows = 6` and
+`results.length = 0` — CSV/JSON export of that bundle silently drops the file.
 
-Deferred: the filter routes would have to iterate the same per-format streams the
-analysis does; worth doing together with IMP-38.
+Evidence: `/api/analyze` on the fixture returns 6 records across six formats; the
+filter/raw-events views return the majority type only; analyse a ZIP holding just
+that fixture and the bundle payload's `results` is empty.
+
+Deferred: needs one row shape for a mixed payload (which field carries the raw
+line, which type label), which is the decision IMP-38 waits on too.
 
 ### IMP-37 · Record shapes the parsers reject (documented, not yet supported)
 
@@ -512,6 +518,24 @@ but unused in `src/`/`public/`, so it cannot mislead today; delete it or fix it
 when something starts calling it.
 
 ## Performance
+
+### IMP-40 · A mixed-format file is read once per format
+
+`analyzeMixedFile()` runs each detected format's stream over the same file
+(`analyzeMixedFile` in `src/services/batchAnalysisService.js`), so a file with six
+formats is opened and scanned six times: six `createReadStream` passes, six
+regex sets per line. That is fine for the 100-line fixtures but wasteful for a
+large concatenated log.
+
+Evidence: wrapping `fs.createReadStream` and analysing
+`tests/fixtures/mixed_formats.log` counts **7** opens of the same path (1 for the
+detection sample + 6 format passes), and the progress callback fires
+`{completedFiles: 1…6, totalFiles: 6}` for a single file.
+
+Deferred: a single pass that tries every parser per line needs a shared
+"which parser owns this line" mapper (the same ownership table the detector uses)
+and a decision about how stack-trace continuation lines attach when several
+formats are in flight; bigger than an unattended sweep fix.
 
 ### IMP-15 · Extraction cache is keyed on mtime and never evicted
 
