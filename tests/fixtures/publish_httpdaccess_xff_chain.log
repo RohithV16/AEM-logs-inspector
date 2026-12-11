@@ -1,0 +1,3 @@
+cm-p12345-e67894-aem-publish-x "10.9.9.9, 10.8.8.8" - [29/Mar/2026:10:00:00 +0000] "GET /content/site.html HTTP/1.1" 200 715 "-" "Mozilla/5.0"
+cm-p12345-e67894-aem-publish-x "10.9.9.9, 10.8.8.8" - [29/Mar/2026:10:00:01 +0000] "GET /content/missing.html HTTP/1.1" 404 210 "-" "curl/8.0"
+cm-p12345-e67894-aem-publish-x 10.9.9.9 - [29/Mar/2026:10:00:02 +0000] "GET /etc.clientlibs/site.css HTTP/1.1" 200 88 "-" "curl/8.0"

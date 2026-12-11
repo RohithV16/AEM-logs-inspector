@@ -333,6 +333,13 @@ function getWorkspaceStorageSnapshot() {
       minResponseTime: document.getElementById('minResponseTime')?.value || '',
       maxResponseTime: document.getElementById('maxResponseTime')?.value || ''
     },
+    access: {
+      method: document.getElementById('accessMethodFilter')?.value || '',
+      status: document.getElementById('accessStatusFilter')?.value || '',
+      clientIp: document.getElementById('accessClientIpFilter')?.value || '',
+      minResponseTime: document.getElementById('accessMinResponseTime')?.value || '',
+      maxResponseTime: document.getElementById('accessMaxResponseTime')?.value || ''
+    },
     cdn: {
       method: document.getElementById('cdnMethodFilter')?.value || '',
       status: document.getElementById('cdnStatusFilter')?.value || '',
@@ -342,6 +349,15 @@ function getWorkspaceStorageSnapshot() {
       host: document.getElementById('hostFilter')?.value || '',
       minTtfb: document.getElementById('minTtfb')?.value || '',
       maxTtfb: document.getElementById('maxTtfb')?.value || ''
+    },
+    dispatcher: {
+      action: document.getElementById('dispatcherActionFilter')?.value || '',
+      farm: document.getElementById('dispatcherFarmFilter')?.value || '',
+      cacheStatus: document.getElementById('dispatcherCacheFilter')?.value || ''
+    },
+    httpderror: {
+      module: document.getElementById('httpdModuleFilter')?.value || '',
+      errorCode: document.getElementById('httpdErrorCodeFilter')?.value || ''
     },
     pinnedEntries
   };
@@ -365,8 +381,11 @@ function countActiveFilters() {
 
   [
     'methodFilter', 'statusFilter', 'podFilter', 'minResponseTime', 'maxResponseTime',
+    'accessMethodFilter', 'accessStatusFilter', 'accessClientIpFilter', 'accessMinResponseTime', 'accessMaxResponseTime',
     'cdnMethodFilter', 'cdnStatusFilter', 'cacheStatusFilter', 'countryFilter',
-    'popFilter', 'hostFilter', 'minTtfb', 'maxTtfb'
+    'popFilter', 'hostFilter', 'minTtfb', 'maxTtfb',
+    'dispatcherActionFilter', 'dispatcherFarmFilter', 'dispatcherCacheFilter',
+    'httpdModuleFilter', 'httpdErrorCodeFilter'
   ].forEach((id) => {
     const element = document.getElementById(id);
     if (element?.value) count++;
@@ -684,13 +703,21 @@ function restoreWorkspaceState() {
   if (categoryFilter && saved.category) categoryFilter.value = saved.category;
 
   const requestState = saved.request || {};
+  const accessState = saved.access || {};
   const cdnState = saved.cdn || {};
+  const dispatcherState = saved.dispatcher || {};
+  const httpdErrorState = saved.httpderror || {};
   const valueMap = {
     methodFilter: requestState.method,
     statusFilter: requestState.status,
     podFilter: requestState.pod,
     minResponseTime: requestState.minResponseTime,
     maxResponseTime: requestState.maxResponseTime,
+    accessMethodFilter: accessState.method,
+    accessStatusFilter: accessState.status,
+    accessClientIpFilter: accessState.clientIp,
+    accessMinResponseTime: accessState.minResponseTime,
+    accessMaxResponseTime: accessState.maxResponseTime,
     cdnMethodFilter: cdnState.method,
     cdnStatusFilter: cdnState.status,
     cacheStatusFilter: cdnState.cache,
@@ -698,7 +725,12 @@ function restoreWorkspaceState() {
     popFilter: cdnState.pop,
     hostFilter: cdnState.host,
     minTtfb: cdnState.minTtfb,
-    maxTtfb: cdnState.maxTtfb
+    maxTtfb: cdnState.maxTtfb,
+    dispatcherActionFilter: dispatcherState.action,
+    dispatcherFarmFilter: dispatcherState.farm,
+    dispatcherCacheFilter: dispatcherState.cacheStatus,
+    httpdModuleFilter: httpdErrorState.module,
+    httpdErrorCodeFilter: httpdErrorState.errorCode
   };
   Object.entries(valueMap).forEach(([id, value]) => {
     const element = document.getElementById(id);
@@ -1074,26 +1106,34 @@ function getRecentLocalDownloadCandidates() {
   return candidates;
 }
 
+const LOG_TYPE_ICONS = {
+  error: '⚠️',
+  request: '↔',
+  cdn: '🌐',
+  dispatcher: '🛡️',
+  httpderror: '🌐',
+  access: '📡',
+};
+
+const LOG_TYPE_LABELS = {
+  error: 'Error Logs',
+  request: 'Request Logs',
+  cdn: 'CDN Logs',
+  dispatcher: 'Dispatcher Logs',
+  httpderror: 'HTTPD Error Logs',
+  access: 'Access Logs',
+};
+
 function getLogTypeIcon(logType) {
-  const icons = {
-    error: '⚠',
-    request: '↔',
-    cdn: '🌐',
-  };
-  return icons[logType] || '📄';
+  return LOG_TYPE_ICONS[logType] || '📄';
 }
 
 function getLogTypeLabel(logType) {
-  const labels = {
-    error: 'Error Logs',
-    request: 'Request Logs',
-    cdn: 'CDN Logs',
-  };
-  return labels[logType] || 'Other Logs';
+  return LOG_TYPE_LABELS[logType] || 'Other Logs';
 }
 
 function getLogTypeOrder(logType) {
-  const order = { error: 0, request: 1, cdn: 2 };
+  const order = { error: 0, request: 1, cdn: 2, dispatcher: 3, httpderror: 4, access: 5 };
   return order[logType] ?? 99;
 }
 
@@ -2574,6 +2614,15 @@ function setDateRangeBounds(timeline, logType) {
   if (!keys.length) return;
 
   function parseKey(key) {
+    /* Canonical axis first: every log type now keys its timeline "YYYY-MM-DD HH"
+       (getHourBucket). Before, this switch assumed the legacy shapes and, once
+       the API moved, built "undefined-undefined-2026-04-05" out of an ISO key —
+       which the server then (correctly) rejected as an invalid `from`. */
+    const canonical = String(key || '').match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2})/);
+    if (canonical) {
+      return { date: canonical[1], hour: canonical[2] };
+    }
+
     if (logType === 'error') {
       const [datePart, hour] = key.split(' ');
       const [dd, mm, yyyy] = datePart.split('.');
@@ -2588,9 +2637,19 @@ function setDateRangeBounds(timeline, logType) {
     }
   }
 
+  const isIsoDate = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+  const isHour = value => /^\d{2}$/.test(String(value || ''));
+
   const sorted = keys.sort((a, b) => parseKey(a).date.localeCompare(parseKey(b).date));
   const first = parseKey(sorted[0]);
   const last = parseKey(sorted[sorted.length - 1]);
+
+  /* A key shape we cannot read must leave the pickers empty rather than seeding
+     them with "undefined-…", which the API rejects (a bound that cannot be
+     parsed is reported, not ignored). */
+  if (!isIsoDate(first.date) || !isHour(first.hour) || !isIsoDate(last.date) || !isHour(last.hour)) {
+    return;
+  }
 
   const firstTime = `${first.date} ${first.hour}:00:00`;
   const lastTime = `${last.date} ${last.hour}:59:59`;
@@ -3349,6 +3408,11 @@ async function handleAnalysisComplete(data, context = {}) {
   // Store the log type
   currentLogType = data.logType || 'error';
 
+  if (data.warning) {
+    // Detected, but nothing parsed (wrong parser or an unexpected variant) — say so
+    // instead of rendering an empty workspace.
+    showToast(data.warning, 'error');
+  }
   if (currentLogType === 'error') {
     resetErrorFilterState({ preserveDates: true });
   }
@@ -3361,8 +3425,19 @@ async function handleAnalysisComplete(data, context = {}) {
   if (data.timeline) setDateRangeBounds(data.timeline, currentLogType);
   
   // Show/hide filter panels based on log type
-  const filterPanel = document.getElementById(currentLogType + 'Filters');
   document.querySelectorAll('.log-filter-panel').forEach(p => p.classList.add('hidden'));
+  const filterPanelId = currentLogType === 'httpderror'
+    ? 'httpdErrorFilters'
+    : currentLogType === 'dispatcher'
+      ? 'dispatcherFilters'
+      : currentLogType === 'access'
+        ? 'accessFilters'
+        : currentLogType === 'request'
+          ? 'requestFilters'
+          : currentLogType === 'cdn'
+            ? 'cdnFilters'
+            : 'errorFilters';
+  const filterPanel = document.getElementById(filterPanelId);
   if (filterPanel) filterPanel.classList.remove('hidden');
   
   exportCsvBtn.disabled = true;
@@ -3414,6 +3489,12 @@ async function handleAnalysisComplete(data, context = {}) {
     populateSelect('methodFilter', filterOptions.methods || [], 'All Methods');
     populateSelect('statusFilter', filterOptions.statuses || [], 'All Status Codes');
     populateSelect('podFilter', filterOptions.pods || [], 'All Pods');
+  } else if (currentLogType === 'access') {
+    // Access log filters: method/status/client IP instead of severity/logger
+    const filterOptions = data.filterOptions || {};
+    populateSelect('accessMethodFilter', filterOptions.methods || [], 'All Methods');
+    populateSelect('accessStatusFilter', filterOptions.statuses || [], 'All Status Codes');
+    populateSelect('accessClientIpFilter', filterOptions.clientIps || [], 'All Clients');
   } else if (currentLogType === 'cdn') {
     // CDN log filters
     const filterOptions = data.filterOptions || {};
@@ -3423,6 +3504,17 @@ async function handleAnalysisComplete(data, context = {}) {
     populateSelect('countryFilter', filterOptions.countries || [], 'All Countries');
     populateSelect('popFilter', filterOptions.pops || [], 'All POPs');
     populateSelect('hostFilter', filterOptions.hosts || [], 'All Hosts');
+  } else if (currentLogType === 'dispatcher') {
+    // Dispatcher log filters
+    const filterOptions = data.filterOptions || {};
+    populateSelect('dispatcherActionFilter', (filterOptions.filterActions && filterOptions.filterActions.length) ? filterOptions.filterActions : ['ALLOW', 'BLOCK'], 'All Actions');
+    populateSelect('dispatcherFarmFilter', filterOptions.farms || [], 'All Farms');
+    populateSelect('dispatcherCacheFilter', filterOptions.cacheStatuses || [], 'All Cache Statuses');
+  } else if (currentLogType === 'httpderror') {
+    // HTTPD error log filters
+    const filterOptions = data.filterOptions || {};
+    populateSelect('httpdModuleFilter', filterOptions.modules || [], 'All Modules');
+    populateSelect('httpdErrorCodeFilter', filterOptions.errorCodes || [], 'All Error Codes');
   }
 
   setResultView('events', { persist: false });
@@ -3435,6 +3527,13 @@ async function handleAnalysisComplete(data, context = {}) {
 async function handleBatchAnalysisComplete(data, input) {
   currentAnalysisMode = 'batch';
   currentBatchLogType = data.batchLogType || 'error';
+  /* A member detection could not type contributes no rows and the batch still
+     succeeds for the rest; say which file was left out and why, like the
+     single-file view's `data.warning` toast, instead of showing a short table
+     with no explanation. */
+  if (Array.isArray(data.warnings) && data.warnings.length) {
+    showToast(data.warnings.join(' • '), 'warning');
+  }
   currentLogType = currentBatchLogType === 'mixed' ? 'error' : currentBatchLogType;
   currentAnalysisSummary = data.summary || null;
   setCurrentAnalyzedFilePath('');
@@ -3455,16 +3554,27 @@ async function handleBatchAnalysisComplete(data, input) {
   const filterPanel = document.getElementById(
     currentBatchLogType === 'request'
       ? 'requestFilters'
-      : currentBatchLogType === 'cdn'
-        ? 'cdnFilters'
-        : currentBatchLogType === 'mixed'
-          ? 'mixedFilters'
-          : 'errorFilters'
+      : currentBatchLogType === 'access'
+        ? 'accessFilters'
+        : currentBatchLogType === 'cdn'
+          ? 'cdnFilters'
+          : currentBatchLogType === 'dispatcher'
+            ? 'dispatcherFilters'
+            : currentBatchLogType === 'httpderror'
+              ? 'httpdErrorFilters'
+              : currentBatchLogType === 'mixed'
+                ? 'mixedFilters'
+                : 'errorFilters'
   );
   if (filterPanel) filterPanel.classList.remove('hidden');
 
   if (currentBatchLogType === 'error') {
     applyErrorFilterSidebarResponse(data);
+  } else if (currentBatchLogType === 'access') {
+    const filterOptions = data.filterOptions || {};
+    populateSelect('accessMethodFilter', filterOptions.methods || [], 'All Methods');
+    populateSelect('accessStatusFilter', filterOptions.statuses || [], 'All Status Codes');
+    populateSelect('accessClientIpFilter', filterOptions.clientIps || [], 'All Clients');
   } else if (currentBatchLogType === 'request') {
     const filterOptions = data.filterOptions || {};
     populateSelect('methodFilter', filterOptions.methods || [], 'All Methods');
@@ -3478,6 +3588,15 @@ async function handleBatchAnalysisComplete(data, input) {
     populateSelect('countryFilter', filterOptions.countries || [], 'All Countries');
     populateSelect('popFilter', filterOptions.pops || [], 'All POPs');
     populateSelect('hostFilter', filterOptions.hosts || [], 'All Hosts');
+  } else if (currentBatchLogType === 'dispatcher') {
+    const filterOptions = data.filterOptions || {};
+    populateSelect('dispatcherActionFilter', (filterOptions.filterActions && filterOptions.filterActions.length) ? filterOptions.filterActions : ['ALLOW', 'BLOCK'], 'All Actions');
+    populateSelect('dispatcherFarmFilter', filterOptions.farms || [], 'All Farms');
+    populateSelect('dispatcherCacheFilter', filterOptions.cacheStatuses || [], 'All Cache Statuses');
+  } else if (currentBatchLogType === 'httpderror') {
+    const filterOptions = data.filterOptions || {};
+    populateSelect('httpdModuleFilter', filterOptions.modules || [], 'All Modules');
+    populateSelect('httpdErrorCodeFilter', filterOptions.errorCodes || [], 'All Error Codes');
   } else if (currentBatchLogType === 'mixed') {
     setupMixedFilterTabs();
     const filterOptions = data.filterOptions || {};
@@ -3636,7 +3755,13 @@ function renderCharts(timeline, loggerDist, hourlyHeatmap, threadDist) {
       onClick: (e, elements) => {
         if (elements.length > 0) {
           const dateLabel = dates[elements[0].index];
-          const [dd, mm, yyyy] = dateLabel.split('.');
+          // Error-only analyses key the timeline "DD.MM.YYYY HH"; batch and the
+          // dispatcher/HTTPD services key it "YYYY-MM-DD HH". Accept both so the
+          // drill-down lands on the bucket that was clicked.
+          const isoDay = dateLabel.match(/^(\d{4})-(\d{2})-(\d{2})/);
+          const [dd, mm, yyyy] = isoDay
+            ? [isoDay[3], isoDay[2], isoDay[1]]
+            : dateLabel.split('.');
           startDate.value = formatDateTimeForDisplay(`${yyyy}-${mm}-${dd} 00:00`);
           endDate.value = formatDateTimeForDisplay(`${yyyy}-${mm}-${dd} 23:59`);
           applyRawEventFilters();
@@ -3976,6 +4101,18 @@ function getCurrentRequestFilterPayload() {
   return filters;
 }
 
+function getCurrentAccessFilterPayload() {
+  const filters = {};
+
+  if (document.getElementById('accessMethodFilter')?.value) filters.method = document.getElementById('accessMethodFilter').value;
+  if (document.getElementById('accessStatusFilter')?.value) filters.status = document.getElementById('accessStatusFilter').value;
+  if (document.getElementById('accessClientIpFilter')?.value) filters.clientIp = document.getElementById('accessClientIpFilter').value;
+  if (document.getElementById('accessMinResponseTime')?.value) filters.minTime = document.getElementById('accessMinResponseTime').value;
+  if (document.getElementById('accessMaxResponseTime')?.value) filters.maxTime = document.getElementById('accessMaxResponseTime').value;
+
+  return filters;
+}
+
 function getCurrentCDNFilterPayload() {
   const filters = {};
 
@@ -4015,11 +4152,56 @@ function getCurrentMixedFilterPayload() {
   return filters;
 }
 
+function getCurrentDispatcherFilterPayload() {
+  const filters = {};
+  const action = document.getElementById('dispatcherActionFilter')?.value;
+  const farm = document.getElementById('dispatcherFarmFilter')?.value;
+  const cacheStatus = document.getElementById('dispatcherCacheFilter')?.value;
+
+  if (action) filters.filterAction = action;
+  if (farm) filters.farm = farm;
+  if (cacheStatus) {
+    filters.cacheStatus = cacheStatus;
+    filters.cache = cacheStatus;
+  }
+
+  return filters;
+}
+
+function getCurrentHttpdErrorFilterPayload() {
+  const filters = {};
+  const moduleVal = document.getElementById('httpdModuleFilter')?.value;
+  const errorCode = document.getElementById('httpdErrorCodeFilter')?.value;
+
+  if (moduleVal) filters.module = moduleVal;
+  if (errorCode) {
+    filters.errorCode = errorCode;
+    filters.code = errorCode;
+  }
+
+  return filters;
+}
+
 function getCurrentLogFilterPayload() {
   if (currentLogType === 'request') return getCurrentRequestFilterPayload();
+  if (currentLogType === 'access') return getCurrentAccessFilterPayload();
   if (currentLogType === 'cdn') return getCurrentCDNFilterPayload();
+  if (currentLogType === 'dispatcher') return getCurrentDispatcherFilterPayload();
+  if (currentLogType === 'httpderror') return getCurrentHttpdErrorFilterPayload();
   return getCurrentErrorFilterPayload();
 }
+
+function getCurrentFilterPayload() {
+  return getCurrentLogFilterPayload();
+}
+
+async function fetchFilteredData() {
+  return fetchChartsData();
+}
+
+window.getCurrentFilterPayload = getCurrentFilterPayload;
+window.getCurrentLogFilterPayload = getCurrentLogFilterPayload;
+window.fetchFilteredData = fetchFilteredData;
 
 function getActiveErrorFilterPayload() {
   const filters = getCurrentErrorFilterPayload();
@@ -4319,9 +4501,12 @@ clearFiltersBtn.addEventListener('click', () => {
   rawEventsSearch = '';
   resetErrorFilterState();
   const requestFilterIds = ['methodFilter', 'statusFilter', 'podFilter', 'minResponseTime', 'maxResponseTime'];
+  const accessFilterIds = ['accessMethodFilter', 'accessStatusFilter', 'accessClientIpFilter', 'accessMinResponseTime', 'accessMaxResponseTime'];
   const cdnFilterIds = ['cdnMethodFilter', 'cdnStatusFilter', 'cacheStatusFilter', 'countryFilter', 'popFilter', 'hostFilter', 'minTtfb', 'maxTtfb'];
+  const dispatcherFilterIds = ['dispatcherActionFilter', 'dispatcherFarmFilter', 'dispatcherCacheFilter'];
+  const httpdErrorFilterIds = ['httpdModuleFilter', 'httpdErrorCodeFilter'];
 
-  [...requestFilterIds, ...cdnFilterIds].forEach((id) => {
+  [...requestFilterIds, ...accessFilterIds, ...cdnFilterIds, ...dispatcherFilterIds, ...httpdErrorFilterIds].forEach((id) => {
     const element = document.getElementById(id);
     if (element) element.value = '';
   });
@@ -4725,10 +4910,14 @@ async function fetchRawEvents(page = 1, options = {}) {
 
   if (currentAnalysisMode === 'batch' && currentBatchInput) {
     let batchFilters;
-    if (currentBatchLogType === 'request') {
+    if (currentBatchLogType === 'request' || currentBatchLogType === 'access') {
       batchFilters = getCurrentRequestFilterPayload();
     } else if (currentBatchLogType === 'cdn') {
       batchFilters = getCurrentCDNFilterPayload();
+    } else if (currentBatchLogType === 'dispatcher') {
+      batchFilters = getCurrentDispatcherFilterPayload();
+    } else if (currentBatchLogType === 'httpderror') {
+      batchFilters = getCurrentHttpdErrorFilterPayload();
     } else if (currentBatchLogType === 'mixed') {
       batchFilters = getCurrentMixedFilterPayload();
     } else {
@@ -4823,6 +5012,17 @@ async function fetchRawEvents(page = 1, options = {}) {
 
     if (rawSearchInput.value) body.search = rawSearchInput.value;
     if (categoryFilter.value) body.category = categoryFilter.value;
+  } else if (currentLogType === 'access') {
+    const methodFilter = document.getElementById('accessMethodFilter');
+    const statusFilter = document.getElementById('accessStatusFilter');
+    const clientIpFilter = document.getElementById('accessClientIpFilter');
+    const minTimeFilter = document.getElementById('accessMinResponseTime');
+    const maxTimeFilter = document.getElementById('accessMaxResponseTime');
+    if (methodFilter?.value) body.method = methodFilter.value;
+    if (statusFilter?.value) body.httpStatus = statusFilter.value;
+    if (clientIpFilter?.value) body.clientIp = clientIpFilter.value;
+    if (minTimeFilter?.value) body.minResponseTime = minTimeFilter.value;
+    if (maxTimeFilter?.value) body.maxResponseTime = maxTimeFilter.value;
   } else if (currentLogType === 'request') {
     const methodFilter = document.getElementById('methodFilter');
     const statusFilter = document.getElementById('statusFilter');
@@ -4851,6 +5051,24 @@ async function fetchRawEvents(page = 1, options = {}) {
     if (hostFilter?.value) body.host = hostFilter.value;
     if (minTtfbFilter?.value) body.minTtfb = minTtfbFilter.value;
     if (maxTtfbFilter?.value) body.maxTtfb = maxTtfbFilter.value;
+  } else if (currentLogType === 'dispatcher') {
+    const actionFilter = document.getElementById('dispatcherActionFilter');
+    const farmFilter = document.getElementById('dispatcherFarmFilter');
+    const cacheFilter = document.getElementById('dispatcherCacheFilter');
+    if (actionFilter?.value) body.filterAction = actionFilter.value;
+    if (farmFilter?.value) body.farm = farmFilter.value;
+    if (cacheFilter?.value) {
+      body.cacheStatus = cacheFilter.value;
+      body.cache = cacheFilter.value;
+    }
+  } else if (currentLogType === 'httpderror') {
+    const moduleFilter = document.getElementById('httpdModuleFilter');
+    const errorCodeFilter = document.getElementById('httpdErrorCodeFilter');
+    if (moduleFilter?.value) body.module = moduleFilter.value;
+    if (errorCodeFilter?.value) {
+      body.errorCode = errorCodeFilter.value;
+      body.code = errorCodeFilter.value;
+    }
   }
 
   rawEventsSection.innerHTML = '<div style="text-align:center;padding:2rem;color:var(--color-text-secondary);">Loading events...</div>';
@@ -4938,8 +5156,14 @@ function renderRawEvents(events, total, page, perPage, logType = 'error') {
       html += renderBatchEvent(evt, i);
     } else if (logType === 'request') {
       html += renderRequestEvent(evt, i);
+    } else if (logType === 'access') {
+      html += renderAccessEvent(evt, i);
     } else if (logType === 'cdn') {
       html += renderCDNEvent(evt, i);
+    } else if (logType === 'dispatcher') {
+      html += renderDispatcherEvent(evt, i);
+    } else if (logType === 'httpderror') {
+      html += renderHttpdErrorEvent(evt, i);
     } else {
       html += renderErrorEvent(evt, i);
     }
@@ -5026,7 +5250,9 @@ function formatStackTrace(trace) {
 
 function buildEventMessage(evt, logType) {
   if (logType === 'error') return evt.message || evt.title || '';
-  if (logType === 'request') return evt.url || '';
+  if (logType === 'request' || logType === 'access') return evt.url || '';
+  if (logType === 'dispatcher') return evt.url || evt.message || '';
+  if (logType === 'httpderror') return evt.message || '';
   if (logType === 'cdn') {
     if (evt.host && evt.url) return `${evt.host}${evt.url}`;
     if (evt.url) return evt.url;
@@ -5116,6 +5342,47 @@ function renderRequestEvent(evt, i) {
   `;
 }
 
+function renderAccessEvent(evt, i) {
+  const statusClass = evt.status >= 400 ? 'error' : evt.status >= 300 ? 'warn' : 'success';
+  const pinned = isPinnedEvent(evt, 'access');
+  const messageText = buildEventMessage(evt, 'access');
+  const timing = Number(evt.responseTime || 0);
+  const jsonEntry = {
+    timestamp: evt.timestamp,
+    clientIp: evt.clientIp,
+    forwardedFor: evt.forwardedFor || [],
+    method: evt.method,
+    url: evt.url,
+    status: evt.status,
+    bytes: evt.bytes,
+    responseTime: evt.responseTime,
+    userAgent: evt.userAgent,
+    referrer: evt.referrer
+  };
+  const jsonHtml = `<pre class="json-view">${highlightText(JSON.stringify(jsonEntry, null, 2), rawEventsSearch)}</pre>`;
+
+  return `
+    <div class="raw-event ${statusClass}" data-index="${i}" style="animation-delay:${i * 30}ms">
+      <div class="raw-event-header">
+        <span class="level-badge ${statusClass}">${escapeHtml(evt.method || 'REQ')}</span>
+        <span class="event-time">${escapeHtml(evt.timestamp)}</span>
+        <span class="event-message" title="${escapeHtml(messageText)}">${highlightText(messageText, rawEventsSearch)}</span>
+        <span class="status-badge ${statusClass}">${evt.status}</span>
+        <span class="response-time">${timing}ms</span>
+        <button class="raw-event-pin ${pinned ? 'active' : ''}" type="button" onclick="event.stopPropagation(); togglePinnedEventByIndex(${i}, 'access')">${pinned ? 'Pinned' : 'Pin'}</button>
+        <span class="expand-arrow">&#9654;</span>
+      </div>
+      <div class="event-details">
+        <div class="event-details-tabs">
+          <button class="detail-tab active" data-tab="json">JSON</button>
+          <button class="copy-stack-btn" onclick="event.stopPropagation(); copyEventJson(this, ${i})">Copy JSON</button>
+        </div>
+        <div class="tab-content json-tab active">${jsonHtml}</div>
+      </div>
+    </div>
+  `;
+}
+
 function renderCDNEvent(evt, i) {
   const statusClass = evt.status >= 400 ? 'error' : evt.status >= 300 ? 'warn' : 'success';
   const pinned = isPinnedEvent(evt, 'cdn');
@@ -5164,6 +5431,126 @@ function renderCDNEvent(evt, i) {
           <button class="copy-stack-btn" onclick="event.stopPropagation(); copyEventJson(this, ${i})">Copy JSON</button>
         </div>
         <div class="tab-content json-tab active">${jsonHtml}</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderDispatcherEvent(evt, i) {
+  const level = String(evt.level || 'INFO').toUpperCase();
+  const pinned = isPinnedEvent(evt, 'dispatcher');
+  const messageText = buildEventMessage(evt, 'dispatcher');
+  const action = evt.filterAction || (evt.action && ['ALLOW', 'BLOCK'].includes(String(evt.action).toUpperCase()) ? evt.action : null);
+  const cache = evt.cacheStatus || evt.cache;
+
+  const actionHtml = action ? `<span class="event-tag action-tag ${String(action).toLowerCase()}">[${escapeHtml(action)}]</span>` : '';
+  const farmHtml = evt.farm ? `<span class="event-tag farm-tag">[${escapeHtml(evt.farm)}]</span>` : '';
+  const cacheHtml = cache ? `<span class="cache-badge">${escapeHtml(cache)}</span>` : '';
+  const responseTimeHtml = (evt.responseTime !== null && evt.responseTime !== undefined) ? `<span class="response-time">${evt.responseTime}ms</span>` : '';
+
+  const jsonEntry = {
+    timestamp: evt.timestamp,
+    level,
+    pid: evt.pid,
+    tid: evt.tid,
+    action: evt.action,
+    filterAction: evt.filterAction,
+    filterPath: evt.filterPath,
+    method: evt.method,
+    url: evt.url,
+    cache: evt.cache,
+    cacheStatus: evt.cacheStatus,
+    contentType: evt.contentType,
+    httpVersion: evt.httpVersion,
+    responseTime: evt.responseTime,
+    farm: evt.farm,
+    renderer: evt.renderer,
+    message: evt.message,
+    rawLine: evt.rawLine
+  };
+  const jsonHtml = `<pre class="json-view">${highlightText(JSON.stringify(jsonEntry, null, 2), rawEventsSearch)}</pre>`;
+  const rawHtml = `<pre class="json-view">${highlightText(evt.rawLine || '', rawEventsSearch)}</pre>`;
+
+  return `
+    <div class="raw-event ${level.toLowerCase()}" data-index="${i}" style="animation-delay:${i * 30}ms">
+      <div class="raw-event-header">
+        <span class="level-badge ${level}">${level}</span>
+        <span class="event-time">${escapeHtml(evt.timestamp || '')}</span>
+        ${actionHtml}
+        ${farmHtml}
+        <span class="event-message" title="${escapeHtml(messageText)}">${highlightText(messageText, rawEventsSearch)}</span>
+        ${cacheHtml}
+        ${responseTimeHtml}
+        <button class="raw-event-pin ${pinned ? 'active' : ''}" type="button" onclick="event.stopPropagation(); togglePinnedEventByIndex(${i}, 'dispatcher')">${pinned ? 'Pinned' : 'Pin'}</button>
+        <span class="expand-arrow">&#9654;</span>
+      </div>
+      <div class="event-details">
+        <div class="event-details-tabs">
+          <button class="detail-tab active" data-tab="json">JSON</button>
+          <button class="detail-tab" data-tab="raw">Raw Line</button>
+          <button class="copy-stack-btn" onclick="event.stopPropagation(); copyEventJson(this, ${i})">Copy JSON</button>
+        </div>
+        <div class="tab-content json-tab active">${jsonHtml}</div>
+        <div class="tab-content raw-tab">${rawHtml}</div>
+      </div>
+    </div>
+  `;
+}
+
+function getHttpdSeverityClass(level) {
+  const l = String(level || '').toLowerCase();
+  if (['emerg', 'alert', 'crit', 'error'].includes(l)) return 'ERROR';
+  if (['warn'].includes(l)) return 'WARN';
+  if (['notice', 'info'].includes(l)) return 'INFO';
+  if (['debug'].includes(l)) return 'DEBUG';
+  return 'INFO';
+}
+
+function renderHttpdErrorEvent(evt, i) {
+  const level = String(evt.level || 'info').toLowerCase();
+  const severityClass = getHttpdSeverityClass(level);
+  const pinned = isPinnedEvent(evt, 'httpderror');
+  const messageText = buildEventMessage(evt, 'httpderror');
+  const moduleHtml = evt.module ? `<span class="event-tag module-tag">[${escapeHtml(evt.module)}]</span>` : '';
+  const errorCode = evt.errorCode || evt.code;
+  const errorCodeHtml = errorCode ? `<span class="status-badge warn">${escapeHtml(errorCode)}</span>` : '';
+  const clientIpHtml = evt.clientIp ? `<span class="client-ip">${escapeHtml(evt.clientIp)}${evt.clientPort ? `:${escapeHtml(evt.clientPort)}` : ''}</span>` : '';
+
+  const jsonEntry = {
+    timestamp: evt.timestamp,
+    module: evt.module,
+    level: evt.level,
+    pid: evt.pid,
+    tid: evt.tid,
+    clientIp: evt.clientIp,
+    clientPort: evt.clientPort,
+    errorCode,
+    message: evt.message,
+    rawLine: evt.rawLine
+  };
+  const jsonHtml = `<pre class="json-view">${highlightText(JSON.stringify(jsonEntry, null, 2), rawEventsSearch)}</pre>`;
+  const rawHtml = `<pre class="json-view">${highlightText(evt.rawLine || '', rawEventsSearch)}</pre>`;
+
+  return `
+    <div class="raw-event ${severityClass.toLowerCase()}" data-index="${i}" style="animation-delay:${i * 30}ms">
+      <div class="raw-event-header">
+        <span class="level-badge ${severityClass}">${escapeHtml(level)}</span>
+        <span class="event-time">${escapeHtml(evt.timestamp || '')}</span>
+        ${moduleHtml}
+        ${errorCodeHtml}
+        ${clientIpHtml}
+        <span class="event-message" title="${escapeHtml(messageText)}">${highlightText(messageText, rawEventsSearch)}</span>
+        <button class="raw-event-pin ${pinned ? 'active' : ''}" type="button" onclick="event.stopPropagation(); togglePinnedEventByIndex(${i}, 'httpderror')">${pinned ? 'Pinned' : 'Pin'}</button>
+        <span class="expand-arrow">&#9654;</span>
+      </div>
+      <div class="event-details">
+        <div class="event-details-tabs">
+          <button class="detail-tab active" data-tab="json">JSON</button>
+          <button class="detail-tab" data-tab="raw">Raw Line</button>
+          <button class="copy-stack-btn" onclick="event.stopPropagation(); copyEventJson(this, ${i})">Copy JSON</button>
+        </div>
+        <div class="tab-content json-tab active">${jsonHtml}</div>
+        <div class="tab-content raw-tab">${rawHtml}</div>
       </div>
     </div>
   `;
@@ -5517,12 +5904,18 @@ initMultiSelectDropdown(
 );
 initSearchableDropdown('exceptionDropdown', 'exceptionFilter', 'exceptionSelect', null, scheduleErrorFilterRefresh);
 
-['methodFilter', 'statusFilter', 'podFilter', 'cdnMethodFilter', 'cdnStatusFilter', 'cacheStatusFilter', 'countryFilter', 'popFilter', 'hostFilter'].forEach((id) => {
+[
+  'methodFilter', 'statusFilter', 'podFilter',
+  'cdnMethodFilter', 'cdnStatusFilter', 'cacheStatusFilter', 'countryFilter', 'popFilter', 'hostFilter',
+  'accessMethodFilter', 'accessStatusFilter', 'accessClientIpFilter',
+  'dispatcherActionFilter', 'dispatcherFarmFilter', 'dispatcherCacheFilter',
+  'httpdModuleFilter', 'httpdErrorCodeFilter'
+].forEach((id) => {
   const select = document.getElementById(id);
   if (select) select.addEventListener('change', applyRawEventFilters);
 });
 
-['minResponseTime', 'maxResponseTime', 'minTtfb', 'maxTtfb'].forEach((id) => {
+['minResponseTime', 'maxResponseTime', 'minTtfb', 'maxTtfb', 'accessMinResponseTime', 'accessMaxResponseTime'].forEach((id) => {
   const input = document.getElementById(id);
   if (!input) return;
   input.addEventListener('change', applyRawEventFilters);

@@ -1,0 +1,2 @@
+1711670400.123	a1b2c3d4	10.0.0.1	GET	/content/site.html	200	1234	HIT	cache-iad-1	60
+1711670401.456	b2c3d4e5	10.0.0.2	GET	/content/other.html	404	12	MISS	cache-lhr-1	60

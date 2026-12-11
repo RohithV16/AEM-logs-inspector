@@ -7,7 +7,9 @@
  */
 function buildEventMessage(evt, logType) {
   if (logType === 'error') return evt.message || evt.title || '';
-  if (logType === 'request') return evt.url || '';
+  if (logType === 'request' || logType === 'access') return evt.url || '';
+  if (logType === 'dispatcher') return evt.url || evt.message || '';
+  if (logType === 'httpderror') return evt.message || '';
   if (logType === 'cdn') {
     if (evt.host && evt.url) return `${evt.host}${evt.url}`;
     if (evt.url) return evt.url;

@@ -4,6 +4,9 @@ const { Worker } = require('worker_threads');
 const { createRequestLogStream } = require('../parser');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
+const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
+const { toNumericBound } = require('../utils/filters');
+const { getHourBucket } = require('./correlationService');
 
 /* === Core Analysis === */
 
@@ -56,9 +59,11 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
   const statuses = {};
   const pods = {};
   const urls = {};
+  const clientIps = {};
   const responseTimes = [];
   let totalRequests = 0;
   let totalResponseTime = 0;
+  let totalBytes = 0;
   let slowRequests = 0;
   const timeline = {};
 
@@ -71,7 +76,14 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
 
     if (entry.status) {
       statuses[entry.status] = (statuses[entry.status] || 0) + 1;
-      const responseTime = Number(entry.responseTime || 0);
+    }
+
+    /* Latency belongs to the record, not to its HTTP status. An access log line
+       may carry a duration while the status field is "-" (upstream answered
+       nothing), and the per-hour timeline already counts those as slow; gating
+       the summary on the status reported 0 ms for every such request. */
+    if (typeof entry.responseTime === 'number' && !isNaN(entry.responseTime)) {
+      const responseTime = entry.responseTime;
       responseTimes.push(responseTime);
       totalResponseTime += responseTime;
       if (responseTime > 1000) slowRequests++;
@@ -81,6 +93,15 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
       pods[entry.pod] = (pods[entry.pod] || 0) + 1;
     }
 
+    // Access logs carry the client IP and the response size; both are only
+    // available there, so they are counted when present.
+    if (entry.clientIp) {
+      clientIps[entry.clientIp] = (clientIps[entry.clientIp] || 0) + 1;
+    }
+    if (Number(entry.bytes || 0) > 0) {
+      totalBytes += Number(entry.bytes);
+    }
+
     /* Strip query strings to group requests by endpoint.
        /api/users?id=123 and /api/users?id=456 are the same endpoint. */
     if (entry.url) {
@@ -88,12 +109,18 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
       urls[urlKey] = (urls[urlKey] || 0) + 1;
     }
 
-    if (entry.timestamp) {
-      const hour = entry.timestamp.substring(0, 14);
-      if (!timeline[hour]) timeline[hour] = { requests: 0, errors: 0, slow: 0 };
-      timeline[hour].requests++;
-      if (entry.status >= 400) timeline[hour].errors++;
-      if (Number(entry.responseTime || 0) > 1000) timeline[hour].slow++;
+    if (entry.timestamp || entry.rawTimestamp) {
+      // Canonical hourly axis, the same function the batch and filter paths use.
+      // Slicing 14 characters was correct for raw CLF ("29/Mar/2026:00") but the
+      // parser now emits ISO, so it produced "2026-03-29T00:" — a key nothing
+      // else in the API emitted.
+      const hour = getHourBucket(entry.rawTimestamp || entry.timestamp);
+      if (hour) {
+        if (!timeline[hour]) timeline[hour] = { requests: 0, errors: 0, slow: 0 };
+        timeline[hour].requests++;
+        if (entry.status >= 400) timeline[hour].errors++;
+        if (Number(entry.responseTime || 0) > 1000) timeline[hour].slow++;
+      }
     }
 
     if (onProgress && totalRequests % 10000 === 0) {
@@ -105,18 +132,29 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
 
   /* Calculate response time percentiles after sorting.
      Percentiles help identify latency outliers that average would mask -
-     p99 is particularly important for SLA compliance. */
+     p99 is particularly important for SLA compliance.
+     Nearest-rank: the p-th percentile is the ceil(p*n)-th smallest value, so
+     Math.floor(n*p) must not be used directly — it returns rank floor(n*p)+1
+     and reports p95 as the maximum for any file with <= 20 timed records. */
   responseTimes.sort((a, b) => a - b);
-  const avgResponseTime = totalRequests > 0 ? Math.round(totalResponseTime / responseTimes.length) : 0;
-  const p50 = responseTimes.length > 0 ? responseTimes[Math.floor(responseTimes.length * 0.5)] : 0;
-  const p95 = responseTimes.length > 0 ? responseTimes[Math.floor(responseTimes.length * 0.95)] : 0;
-  const p99 = responseTimes.length > 0 ? responseTimes[Math.floor(responseTimes.length * 0.99)] : 0;
+  const nearestRank = (sorted, p) => {
+    // No timed record means "not measured": null, not a measured 0 ms. A log
+    // without a duration column used to report p50 0 next to real rows.
+    if (!sorted.length) return null;
+    const rank = Math.ceil(p * sorted.length) - 1;
+    return sorted[Math.min(Math.max(rank, 0), sorted.length - 1)];
+  };
+  const avgResponseTime = responseTimes.length > 0 ? Math.round(totalResponseTime / responseTimes.length) : null;
+  const p50 = nearestRank(responseTimes, 0.5);
+  const p95 = nearestRank(responseTimes, 0.95);
+  const p99 = nearestRank(responseTimes, 0.99);
 
   const result = {
     summary: {
       totalRequests,
       avgResponseTime,
       slowRequests,
+      totalBytes,
       p50ResponseTime: p50,
       p95ResponseTime: p95,
       p99ResponseTime: p99
@@ -124,7 +162,8 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
     filterOptions: {
       methods: Object.keys(methods).sort(),
       statuses: Object.keys(statuses).map(s => parseInt(s)).sort((a, b) => a - b),
-      pods: Object.keys(pods).sort()
+      pods: Object.keys(pods).sort(),
+      clientIps: Object.keys(clientIps).sort()
     },
     results: Object.entries(urls).map(([url, count]) => ({ url, count })).sort((a, b) => b.count - a.count),
     methods,
@@ -162,28 +201,40 @@ async function analyzeRequestLog(filePath, onProgress, options = {}) {
  * @returns {function} Filter function that returns true for matching entries
  */
 function buildRequestFilter(filters = {}) {
-  const { method, status, pod, minTime, maxTime, search } = filters;
-  const targetStatus = status ? Number(status) : null;
-  const targetMinTime = minTime ? Number(minTime) : null;
-  const targetMaxTime = maxTime ? Number(maxTime) : null;
+  const { method, status, pod, minTime, maxTime, search, clientIp } = filters;
+  /* A supplied bound of 0 is a bound: `if (targetMaxTime && …)` read it as
+     "no filter", so `maxTime: 0` answered the whole file while the batch
+     matcher answered only the 0 ms rows (see utils/filters.toNumericBound). */
+  const targetStatus = toNumericBound(status);
+  const targetMinTime = toNumericBound(minTime);
+  const targetMaxTime = toNumericBound(maxTime);
+  /* Trim and lowercase once: the term used to be compared with `entry.url`
+     only, so a search for a pod, a client IP, a method or a status the row
+     renders (and the batch matcher searches through buildSearchText) returned
+     no rows with success:true. */
+  const searchTerm = search === undefined || search === null ? '' : String(search).trim().toLowerCase();
 
-  /* Pre-normalize date filters to ensure consistent UTC-based comparison */
+  /* Pre-normalize date filters to ensure consistent UTC-based comparison.
+     Delegate to the shared helper: a zone-less bound means UTC whether it is
+     "T" or space separated, and an RFC-1123 bound is parsed instead of being
+     mangled into "...GMTZ" (which silently dropped the bound). */
   const parseFilterDate = (dateStr) => {
     if (!dateStr) return null;
-    const normalized = dateStr.includes('T') && !dateStr.includes('Z') && !dateStr.includes('+') 
-      ? dateStr + 'Z' 
-      : dateStr;
-    const d = new Date(normalized);
-    return isNaN(d.getTime()) ? null : d;
+    return parseTimestampAsUtc(dateStr);
   };
 
   const parseLogDate = (timestamp) => {
     if (!timestamp) return null;
-    // Format: 28/Mar/2026:18:30:05 +0000
+    // The parser normalises request/access stamps to ISO ("2026-03-29T00:00:01");
+    // it keeps the original CLF text in `rawTimestamp` and only leaves `timestamp`
+    // in CLF form when the zone could not be read. Accept both, otherwise a
+    // from/to bound never matched an ISO stamp and every row slipped through.
     const match = timestamp.match(/^(\d{2})\/(\w{3})\/(\d{4}):(\d{2}:\d{2}:\d{2})/);
-    if (!match) return null;
-    const months = { Jan:"01", Feb:"02", Mar:"03", Apr:"04", May:"05", Jun:"06", Jul:"07", Aug:"08", Sep:"09", Oct:"10", Nov:"11", Dec:"12" };
-    return new Date(`${match[3]}-${months[match[2]]}-${match[1]}T${match[4]}Z`);
+    if (match) {
+      const months = { Jan:"01", Feb:"02", Mar:"03", Apr:"04", May:"05", Jun:"06", Jul:"07", Aug:"08", Sep:"09", Oct:"10", Nov:"11", Dec:"12" };
+      return new Date(`${match[3]}-${months[match[2]]}-${match[1]}T${match[4]}Z`);
+    }
+    return parseTimestampAsUtc(timestamp);
   };
 
   const fromDate = parseFilterDate(filters.from);
@@ -196,7 +247,7 @@ function buildRequestFilter(filters = {}) {
       if (process.env.DEBUG_FILTERS) console.log('Mismatch: method', entry.method, '!==', method);
       return false;
     }
-    if (targetStatus && entry.status !== targetStatus) {
+    if (targetStatus !== null && entry.status !== targetStatus) {
       if (process.env.DEBUG_FILTERS) console.log('Mismatch: status', entry.status, '!==', targetStatus);
       return false;
     }
@@ -204,11 +255,14 @@ function buildRequestFilter(filters = {}) {
       if (process.env.DEBUG_FILTERS) console.log('Mismatch: pod', entry.pod, '!==', pod);
       return false;
     }
-    if (targetMinTime && Number(entry.responseTime || 0) < targetMinTime) {
+    if (clientIp && entry.clientIp !== clientIp) {
+      return false;
+    }
+    if (targetMinTime !== null && Number(entry.responseTime || 0) < targetMinTime) {
       if (process.env.DEBUG_FILTERS) console.log('Mismatch: minTime', entry.responseTime, '<', targetMinTime);
       return false;
     }
-    if (targetMaxTime && Number(entry.responseTime || 0) > targetMaxTime) {
+    if (targetMaxTime !== null && Number(entry.responseTime || 0) > targetMaxTime) {
       if (process.env.DEBUG_FILTERS) console.log('Mismatch: maxTime', entry.responseTime, '>', targetMaxTime);
       return false;
     }
@@ -230,9 +284,37 @@ function buildRequestFilter(filters = {}) {
       }
     }
 
-    if (search && entry.url && !entry.url.toLowerCase().includes(search.toLowerCase())) {
-      if (process.env.DEBUG_FILTERS) console.log('Mismatch: search');
-      return false;
+    if (searchTerm) {
+      /* Same field set the batch matcher builds for these rows (buildSearchText):
+         the request/access row renders method, status, client IP, pod and user
+         agent, so all of them are searchable, and a record whose URL is "-"
+         contributes no text instead of bypassing the filter (the old
+         `search && entry.url &&` guard let every URL-less row through, so a
+         search matched rows that did not contain the term). */
+      const searchText = [
+        entry.timestamp,
+        entry.url,
+        entry.method,
+        entry.status,
+        entry.responseTime,
+        entry.clientIp,
+        entry.pod,
+        entry.host,
+        entry.cache,
+        entry.userAgent,
+        entry.requestId,
+        entry.pop,
+        entry.clientCountry,
+        entry.clientRegion,
+        entry.contentType
+      ]
+        .filter(value => value !== null && value !== undefined && value !== '')
+        .join(' ')
+        .toLowerCase();
+      if (!searchText.includes(searchTerm)) {
+        if (process.env.DEBUG_FILTERS) console.log('Mismatch: search');
+        return false;
+      }
     }
     
     return true;

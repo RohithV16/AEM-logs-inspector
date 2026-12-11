@@ -3,6 +3,8 @@ const os = require('os');
 const path = require('path');
 
 const { analyzeAllInOnePass } = require('../../src/services/errorLogService');
+const { analyzeBatch } = require('../../src/services/batchAnalysisService');
+const { analyzeResolvedLogFile } = require('../../src/services/logAnalysisService');
 const {
   analyzeLogBatch,
   analyzeLogBatchFilters,
@@ -190,6 +192,43 @@ describe('multi-error analysis helpers', () => {
     expect(filtered.logTypes).toMatchObject({ cdn: 1 });
     expect(page.total).toBe(1);
     expect(page.events[0].logType).toBe('cdn');
+  });
+
+  test('a mixed-format file contributes every record to a batch, like the single-file analysis', async () => {
+    const mixedFile = path.join(__dirname, '..', 'fixtures', 'mixed_formats.log');
+    const single = await analyzeResolvedLogFile(mixedFile);
+    const batched = await analyzeBatch([mixedFile]);
+
+    expect(single.payload.summary.totalEvents).toBe(6);
+    expect(batched.summary.totalEvents).toBe(6);
+    expect(batched.summary.byType.error.events).toBe(1);
+    expect(batched.summary.byType.request.events).toBe(1);
+    expect(batched.summary.byType.cdn.events).toBe(1);
+    expect(batched.sources.map(source => source.logType).sort())
+      .toEqual(['access', 'cdn', 'dispatcher', 'error', 'httpderror', 'request']);
+
+    const other = writeTempFile(tempDir, 'mixed_batch_other_error.log', [
+      '16.03.2026 14:30:15.123 [qtp-1] *ERROR* [com.example.A] Failed request'
+    ].join('\n'));
+    const result = await analyzeLogBatch([mixedFile, other], {});
+    expect(result.summary.totalFiles).toBe(2);
+    expect(result.summary.totalEvents).toBe(7);
+  });
+
+  test('a dispatcher batch reports the requests its rows carry, like the single-file summary', async () => {
+    /* The dispatcher tracker recorded levels/farms/cache statuses but never
+       `totalRequests`, so a batch of the same file answered 0 next to four
+       events while /api/analyze answered 1 and the per-source timeline said
+       `requests: 1`. Admission/filter records do not carry a request line and
+       must not count. */
+    const dispatcherFile = path.join(__dirname, '..', 'fixtures', 'dispatcher_aemdispatcher.log');
+    const single = await analyzeResolvedLogFile(dispatcherFile);
+    const batched = await analyzeBatch([dispatcherFile]);
+
+    expect(single.payload.summary.totalRequests).toBe(1);
+    expect(batched.summary.totalRequests).toBe(1);
+    expect(batched.sources[0].summary.totalRequests).toBe(1);
+    expect(batched.summary.byType.dispatcher.events).toBe(4);
   });
 
   test('analyzeAllInOnePass returns package-scoped pod and exception counts', async () => {

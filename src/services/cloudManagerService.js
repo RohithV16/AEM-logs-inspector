@@ -3,7 +3,17 @@ const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
 const readline = require('readline');
-const { detectLogSignature, detectLogTypeFromLine, parseLine, parseRequestLine, parseCDNLine } = require('../parser');
+const {
+  detectLogSignature,
+  detectLogTypeFromLine,
+  parseLine,
+  parseRequestLine,
+  parseCDNLine,
+  parseDispatcherLine,
+  parseHttpdErrorLine,
+  parseAccessLine
+} = require('../parser');
+const { CLOUD_MANAGER_LOG_OPTIONS, resolveLogTypeFromFileName } = require('../logTypes');
 const { isAllowedLogFile } = require('../utils/files');
 
 const AIO_BINARY = 'aio';
@@ -60,13 +70,12 @@ function mockAioExecution(args) {
   }
 
   if (command.includes('cloudmanager:environment:list-available-log-options')) {
+    // Mirrors the options Adobe's `aio cloudmanager:list-available-log-options`
+    // returns for a current environment: author/publish/preview_publish expose
+    // aemerror, aemrequest, aemaccess and cdn; the dispatcher tiers expose
+    // aemdispatcher, httpderror and httpdaccess.
     return Promise.resolve({
-      stdout: JSON.stringify([
-        { service: 'author', name: 'aemerror' },
-        { service: 'author', name: 'aemrequest' },
-        { service: 'publish', name: 'aemerror' },
-        { service: 'publish', name: 'aemrequest' }
-      ]),
+      stdout: JSON.stringify(CLOUD_MANAGER_LOG_OPTIONS),
       stderr: ''
     });
   }
@@ -263,6 +272,9 @@ function normalizeLogOptions(payload) {
         options.push({
           service: String(service),
           name: String(name),
+          // What the app will route this download to, so the UI can label an
+          // option it can analyse instead of listing every name blindly.
+          logType: resolveLogTypeFromFileName(name) || 'unknown',
           label: `${service} / ${name}`
         });
       }
@@ -392,6 +404,12 @@ function parseTailEntry(rawLine) {
     parsed = parseRequestLine(line);
   } else if (detectedLogType === 'cdn') {
     parsed = parseCDNLine(line);
+  } else if (detectedLogType === 'dispatcher') {
+    parsed = parseDispatcherLine(line);
+  } else if (detectedLogType === 'httpderror') {
+    parsed = parseHttpdErrorLine(line);
+  } else if (detectedLogType === 'access') {
+    parsed = parseAccessLine(line);
   }
 
   if (parsed) {
@@ -979,6 +997,7 @@ function getEstimatedDateRange(days = 1) {
 }
 
 module.exports = {
+  mockAioExecution,
   buildDownloadCommand,
   buildTailCommand,
   getAioCommandPreview,
