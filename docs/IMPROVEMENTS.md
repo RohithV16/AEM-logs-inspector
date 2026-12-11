@@ -18,6 +18,43 @@ Last updated by the 10-minute sweep; keep the headings stable so appends merge.
 
 ## Semantics that need a decision
 
+### IMP-24 · `levelCounts` is an error-log vocabulary, yet every batch type publishes it
+
+`createEmptyMergedErrorStats()` seeds `levelCounts` with ALL/ERROR/WARN/INFO/DEBUG
+and `collectMergedErrorStats()` only increments a bucket when the uppercased
+severity is one of those keys, while `ALL` counts every matched row. A
+dispatcher/httpderror batch therefore reports an `ALL` larger than the sum of its
+buckets, and rows at `notice`/`crit`/`emerg` appear in no tab at all. The
+dashboard renders the tabs only for `error`/`mixed`, so nothing user-visible is
+broken today, but the payload is not a partition of its own total.
+
+Evidence: `POST /api/raw-events/batch {input: dispatcher_httpderror.log +
+apache_error.log}` → `levelCounts {"ALL":4,"ERROR":2,"WARN":0,"INFO":0,"DEBUG":0}`
+for 4 rows, two of which are `[mpm_worker:notice]` / `[core:notice]`.
+
+Deferred: decide whether the payload keeps the error-log vocabulary (then
+non-error severities need an `OTHER` bucket so `ALL` sums), or publishes
+`levelCounts` only for `error`/`mixed` batches as the UI already assumes.
+
+### IMP-25 · A mixed batch does not publish the per-type `levels` bucket
+
+`buildFilterOptionsFromStats()` returns `levels` for a single-type dispatcher and
+httpderror batch, but `filterOptions.dispatcher` / `.httpderror` omit it for a
+mixed batch, and `finalizeTypeStats()` never lifts `levels` to the top level.
+`collectTypeStats()` builds the bucket and the matcher honours `level`, so the
+information is there but not advertised — a mixed batch cannot offer a level chip
+for its dispatcher or Apache rows.
+
+Evidence: `POST /api/filter/batch {input: dispatcher_aemdispatcher.log +
+dispatcher_httpderror.log + author_aemaccess.log + cdn_2026-03-29.log}` →
+`filterOptions.dispatcher` keys `filterActions,farms,renderers,cacheStatuses`;
+`filterOptions.httpderror` keys `modules,errorCodes,clientIps`; the dispatcher
+files alone publish `levels:["ERROR","INFO"]`.
+
+Deferred: needs a client-shape decision — the two dialects spell levels
+differently (dispatcher `ERROR`/`INFO`, Apache `error`/`notice`), so a mixed
+panel needs either per-tab selects or one normalised vocabulary.
+
 ### IMP-21 · `/api/analyze/batch` accepts `filters` but the matcher only reads `advancedRules`
 
 `analyzeBatch()` builds its matcher as `buildBatchEventMatcher({ advancedRules })`,
