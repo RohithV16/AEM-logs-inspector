@@ -228,18 +228,28 @@ Deferred: both conventions appear in the wild; picking one changes the meaning
 of every existing fixture and dashboard threshold. Needs a decision: bare = µs
 (and require `ms`) or drop the `%D` claim from the comment.
 
-### IMP-02 · LogFormat variants: referrer without user-agent, and non-`[A-Z]` methods
+### IMP-02 · LogFormat variants: referrer without user-agent, non-`[A-Z]` methods, vhost-prefixed records
 
 `ACCESS_LINE_PATTERN` treats referrer and user-agent as an optional **pair** and
 requires `[A-Z]+` for the method, so `"%r" %>s %b "%{Referer}i"` (common +
-referrer) and a lowercase method token drop the whole record.
+referrer) and a lowercase method token drop the whole record. It also fixes the
+client slot to a single token chain with **no** leading vhost, so a record
+written with `%v %h %l %u` — the default LogFormat when a vhost is prepended —
+loses the client/ident/auth/timestamp alignment and the file scores 0.
 
 Evidence: `parseAccessLine('10.0.0.5 - - [29/Mar/2026:00:00:00 +0000] "GET /a HTTP/1.1" 200 1234 "https://example.com/"')`
-returns `null`; `"get /a HTTP/1.1"` likewise.
+returns `null`; `"get /a HTTP/1.1"` likewise; and for
+`'example.com:443 10.0.0.5 - - [29/Mar/2026:00:00:00 +0000] "GET /a HTTP/1.1" 200 1234 "-" "curl/7.1"'`
+`scores: all zero` and `detectLogSignature` → `logType "unknown", supported
+false` ("no supported parser matched any of the 2 sampled line(s). The file name
+suggests \"access\", but its parser matched 0 lines").
 
 Deferred: widening the pattern changes detection scoring for every file (a
 lenient access pattern can outscore a stricter error/dispatcher parser). Decide
-whether these are supported dialects, then add fixtures for them first.
+whether these are supported dialects, then add fixtures for them first; the
+vhost prefix in particular needs a decision on whether the leading token is a
+host (`%v`, drop it) or something else, because a greedy optional prefix would
+also swallow a quoted X-Forwarded-For chain (IMP-03/IMP-04 share that slot).
 
 ### IMP-03 · A `-` client ident is kept as the client IP for plain Apache lines
 
