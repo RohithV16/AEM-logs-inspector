@@ -18,6 +18,32 @@ Last updated by the 10-minute sweep; keep the headings stable so appends merge.
 
 ## Semantics that need a decision
 
+### IMP-42 · A dispatcher batch summary publishes none of the dispatcher aggregates
+
+`/api/analyze/batch` of a dispatcher log answers `totalRequests`, `totalErrors`,
+`totalWarnings` and the generic timeline, but not the fields
+`analyzeDispatcherLog()` publishes for the same rows: `allowedRequests`,
+`blockedRequests`, `cacheHits`, `cacheMisses`, `cacheRevalidates`,
+`cacheHitRatio`, `avgResponseTime` and `slowRequests` (the batch tracker drops
+latency and never sums the ALLOW/BLOCK/cache counters). `/api/filter/batch` and
+`/api/raw-events/batch` answer the same reduced shape, so the single-file
+dispatcher panel is the only view that shows filter-rule decisions and dispatcher
+latency.
+
+Evidence: `analyzeResolvedLogFile('tests/fixtures/dispatcher_aemdispatcher.log')`
+→ `summary {totalEvents:4,totalRequests:1,totalErrors:1,allowedRequests:1,
+blockedRequests:1,cacheHits:1,cacheMisses:0,cacheHitRatio:100,avgResponseTime:12,
+slowRequests:0}`; `analyzeBatch([same])` → `summary {totalFiles:1,totalEvents:4,
+totalErrors:1,totalWarnings:0,totalRequests:1,uniqueErrors:1,…}` with none of the
+dispatcher keys. Note the dispatcher slow threshold is 500 ms in
+`dispatcherLogService.js` while the shared HTTP trackers use 1000 ms.
+
+Deferred: the batch summary is one generic object shared by every type; adding a
+dispatcher-shaped summary means deciding whether the batch payload grows
+per-type summary objects (like `filterOptions`) or one union of optional keys.
+The dashboard batch panel does not render these fields today, so nothing on
+screen is wrong.
+
 ### IMP-41 · A mixed file's batch payload counts it as one file in every format bucket
 
 `/api/analyze/batch` (and now the single-file mixed payload, which reuses the batch
@@ -125,6 +151,12 @@ Evidence: `POST /api/analyze {filePath: tests/fixtures/cdn_2026-03-29.log}` →
 `POST /api/filter {filePath: same, filters:{}}` → `{"totalRequests":2}`;
 `POST /api/filter/batch {input:[cdn_2026-03-29.log, batch_cache_alias_cdn.log]}`
 → `{"totalFiles":2,…,"cacheHits":2,"cacheMisses":2,"cacheHitRatio":"50.0"}`.
+The `/api/analyze/batch` half is missing too: `analyzeBatch([cdn_2026-03-29.log,
+batch_cache_alias_cdn.log])` answers `{"totalFiles":2,"totalEvents":4,
+"totalRequests":4,…}` with no `cacheHits`/`cacheMisses`/`cacheHitRatio` and no
+`avgTtfb`/`avgTtlb`, while the single-file CDN summary carries them — so the
+"batch summary" the entry calls the reference does not actually publish the
+aggregates on the analyze route either.
 
 Deferred: nothing in the dashboard reads the filtered CDN summary today —
 `cacheMisses` is read only from `currentAnalysisSummary` (`public/app.js:4635`),
