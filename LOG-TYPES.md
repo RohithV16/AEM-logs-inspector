@@ -232,7 +232,9 @@ and merged hours 00–09 of a request log into one bucket.
   reads log content only — matching the file name returned every row of that
   file in the table and the CSV while the single-file view returned none. The
   content includes the Apache error `module` and `errorCode` columns, which the
-  single-file httpderror search already read.
+  single-file httpderror search already read, and the `pod` (Cloud Manager
+  instance id) the row's JSON pane renders — a batch search for a pod used to
+  return no rows while the single-file httpderror view matched the same text.
 - The batch page reports `levelCounts` for the level-agnostic filter set, like
   the single-file page and `/api/raw-events/multi-error`: the level tabs stay a
   partition of every matching row while the table pages only the selected

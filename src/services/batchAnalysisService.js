@@ -621,7 +621,14 @@ function buildSearchText(event) {
     // entry.errorCode and the raw line, so a code the table displays matched
     // there and returned nothing here — and in the batch CSV.
     event.module,
-    event.errorCode
+    event.errorCode,
+    // A batch row carries the Cloud Manager instance id in `pod` (the summary
+    // publishes it as a chip and the row's JSON pane renders it), and the
+    // single-file httpderror search reaches the same text through the raw line.
+    // The other identifiers (`clientIp`, `host`, `pop`, `requestId`) were
+    // already searched, so a pod search returned no rows with success:true
+    // while the single-file view matched them.
+    event.pod
   ]
     .filter(value => value !== null && value !== undefined && value !== '')
     .join(' ')

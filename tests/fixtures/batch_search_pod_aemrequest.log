@@ -1,0 +1,4 @@
+29/Mar/2026:00:00:00 +0000 [1] -> GET /content/site.html HTTP/1.1 [cm-p167805-e1796674-aem-author-5795b955bb-6slp7]
+29/Mar/2026:00:00:01 +0000 [1] <- 200 text/html 42ms [cm-p167805-e1796674-aem-author-5795b955bb-6slp7]
+29/Mar/2026:00:00:02 +0000 [2] -> GET /content/other.html HTTP/1.1 [cm-p167805-e1796674-aem-publish-77c9d8f6b4-x2m4q]
+29/Mar/2026:00:00:03 +0000 [2] <- 200 text/html 51ms [cm-p167805-e1796674-aem-publish-77c9d8f6b4-x2m4q]
