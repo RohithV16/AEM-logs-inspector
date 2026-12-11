@@ -97,8 +97,16 @@ ends in `.gz` — and scores every parser:
    `Caused by:`, `Suppressed:`, `… N more`) are excluded, because an AEM error
    log is mostly stack trace and counting them made every error log look half
    unparsable.
-2. Each parser is tested in specificity order: dispatcher, Apache error,
-   AEM access, Apache access, request, CDN JSON, AEM error.
+2. Each parser is tested in specificity order: Apache error (2.4 and the 2.2
+   shape), dispatcher, AEM access, Apache access, request, CDN JSON, AEM error.
+   Apache error before dispatcher matters: a 2.2 record
+   (`[Wed Oct 11 14:32:52 2000] [error] [client …] …`) also fits the dispatcher
+   shape, and testing dispatcher first routed whole error logs to the dispatcher
+   parser. The line-level detector (`detectLogTypeFromLine` /
+   `detectLogFamilyFromLine`), which the local tail and the first-line sniff in
+   `detectLogTypeAndCreateStream` use, follows the same order — otherwise the
+   sniff overrode a correct `httpderror` signature with `dispatcher` and the
+   analysis published a dispatcher payload whose `pod` was the client address.
 3. The highest match count wins, regardless of the file name. This is what makes
    an Apache `error.log` parse as `httpderror` instead of silently producing an
    empty AEM error report, and what makes `dispatcher_httperror_*.log` parse as

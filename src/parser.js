@@ -351,8 +351,15 @@ function detectLogTypeFromLine(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed) return null;
   if (trimmed.startsWith('{')) return 'cdn';
+  // Apache error before dispatcher, exactly like scoreLogFamilies: an Apache 2.2
+  // line (`[Wed Oct 11 14:32:52 2000] [error] [client …] …`) also satisfies the
+  // dispatcher shape, and testing dispatcher first routed every rotated
+  // `dispatcher_httperror_*.log` to the dispatcher parser — the file-level score
+  // said httpderror, then the first-line sniff in
+  // detectLogTypeAndCreateStream overrode it, so the analysis reported a
+  // dispatcher payload whose pod was the client address.
+  if (HTTPD_ERROR_PATTERN.test(trimmed) || HTTPD_ERROR_LEGACY_PATTERN.test(trimmed)) return 'httpderror';
   if (DISPATCHER_LINE_PATTERN.test(trimmed)) return 'dispatcher';
-  if (HTTPD_ERROR_PATTERN.test(trimmed)) return 'httpderror';
   if (AEM_ACCESS_PATTERN.test(trimmed) || APACHE_ACCESS_PATTERN.test(trimmed)) return 'access';
   if (REQUEST_PATTERN.test(trimmed) || RESPONSE_PATTERN.test(trimmed)) return 'request';
   if (/^\d{2}\/\w{3}\/\d{4}:/.test(trimmed)) return 'request';
@@ -364,8 +371,10 @@ function detectLogFamilyFromLine(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed) return null;
   if (trimmed.startsWith('{')) return 'cdn-json';
+  // Same order as detectLogTypeFromLine/scoreLogFamilies: Apache 2.2 error
+  // lines are also dispatcher-shaped, so they have to be claimed first.
+  if (HTTPD_ERROR_PATTERN.test(trimmed) || HTTPD_ERROR_LEGACY_PATTERN.test(trimmed)) return 'httpd-error';
   if (DISPATCHER_LINE_PATTERN.test(trimmed)) return 'aem-dispatcher';
-  if (HTTPD_ERROR_PATTERN.test(trimmed)) return 'httpd-error';
   if (ACCESS_LINE_PATTERN.test(trimmed)) {
     return IS_CLOUD_MANAGER_POD.test(trimmed) ? 'aem-access' : 'apache-access';
   }
