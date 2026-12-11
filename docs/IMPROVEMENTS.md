@@ -18,6 +18,27 @@ Last updated by the 10-minute sweep; keep the headings stable so appends merge.
 
 ## Semantics that need a decision
 
+### IMP-51 · The export routes drop the unsupported-member report a batch payload carries
+
+`/api/export/json` and `/api/export/csv` in `mode: "batch"` return the rows
+of the supported members only and carry no signal that a member was skipped,
+while `/api/analyze/batch`, `/api/filter/batch` and `/api/raw-events/batch` of
+the same input report `summary.failedFiles`, `unsupportedSources` and a
+`warnings` line. A saved CSV/JSON is therefore indistinguishable from the
+export of a batch that never contained the file.
+
+Evidence: `POST /api/export/json {mode:"batch", input:[author_aemerror.log,
+batch_unsupported_notes.log]}` → a bare array of 2 rows (`keys ["0","1"]`);
+`/api/analyze/batch` for the same input → `summary.failedFiles 1`,
+`warnings ["batch_unsupported_notes.log: Unknown log format: only 1 of 6 …"]`.
+`/api/export/csv` answers 3 lines (header + 2 rows).
+
+Deferred: a CSV column would have to repeat the reason on every row, a JSON
+envelope (`{rows, warnings}`) breaks the array shape every export consumer and
+e2e test reads, and refusing the whole export contradicts "a partially
+unsupported batch still returns the rows it understood" (LOG-TYPES §6). Which
+channel carries the warning is a contract decision.
+
 ### IMP-48 · A batch of one supported format plus an unsupported member is labelled `mixed`
 
 Now that an unsupported member contributes no rows (sweep #69), the batch log
@@ -29,7 +50,10 @@ while every analysed row is access.
 
 Evidence: `analyzeLogBatch([author_aemaccess.log, plain_text.log])` →
 `batchLogType: 'mixed'`, `summary.byType.unknown {files: 1, events: 0}`,
-`summary.totalEvents` = the access rows only.
+`summary.totalEvents` = the access rows only. A batch where *only* the
+unsupported members remain (sweep #70: `getLogBatchPage([batch_unsupported_notes.log,
+plain_text.log])`) labels itself `batchLogType: 'unknown'`, which is not a
+registry log type — the same "formats on disk" reading taken to its end.
 
 Deferred: `batchLogType` is computed in two places (`inferBatchLogType()` from
 the sources for the filter/page routes, the context scan for `/api/analyze/
