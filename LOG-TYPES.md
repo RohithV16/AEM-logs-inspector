@@ -127,6 +127,23 @@ shape: the zone group is optional in the ISO parser, the raw stamp is kept, and
 every downstream filter reads it as UTC. Before, they matched no family at all
 and were reported as an unknown format.
 
+Framing is handled before the patterns: CRLF endings, a UTF-8 BOM on the first
+line, a missing final newline and blank lines between records all parse. The BOM
+used to swallow the first error record silently.
+
+A file that mixes dialects (say one error record among request lines) is analysed
+as its majority type — that is the contract — but the signature now carries a
+warning naming the parser it could not use whenever the minority matched at least
+10 % of the sampled lines. Before, the dropped rows were silent.
+
+Record shapes that are **rejected on purpose** (each fails with
+`Unknown log format` and a reason, never a half-parsed file): unpadded
+`d.M.yyyy` AEM stamps, an access line without the `%b` bytes column, a request
+line without `HTTP/x`, an access line whose vhost precedes the client slot, a
+referrer without a user-agent, and a non-uppercase HTTP method. See
+`docs/LOG-FORMAT-COVERAGE.md` for the full matrix and `docs/IMPROVEMENTS.md`
+(IMP-01, IMP-02, IMP-37) for the decision that is still open on each.
+
 The signature carries the evidence: `detectedBy`, `matchedLines`,
 `consideredLines`, `matchRatio`, `sampleLines`, `warning`. `buildAnalysisResponse`
 copies it into every payload as `detection` (including `warning`), so "detected

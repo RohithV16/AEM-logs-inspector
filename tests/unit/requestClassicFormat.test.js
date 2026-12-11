@@ -36,8 +36,8 @@ describe('classic AEM request.log without the Cloud Manager pod', () => {
   });
 
   test('the Cloud Manager pod form still parses', () => {
-    const entry = parseRequestLine('29/Mar/2026:00:00:00 +0000 [1] -> GET /content/site.html HTTP/1.1 [cm-p167805-e1796674-aem-author-5795b955bb-6slp7]');
-    expect(entry.pod).toBe('cm-p167805-e1796674-aem-author-5795b955bb-6slp7');
+    const entry = parseRequestLine('29/Mar/2026:00:00:00 +0000 [1] -> GET /content/site.html HTTP/1.1 [cm-p12345-e67890-aem-author-5795b955bb-6slp7]');
+    expect(entry.pod).toBe('cm-p12345-e67890-aem-author-5795b955bb-6slp7');
     expect(entry.url).toBe('/content/site.html');
   });
 

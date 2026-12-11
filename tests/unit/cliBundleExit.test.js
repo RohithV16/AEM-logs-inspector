@@ -117,8 +117,8 @@ describe('CLI exit status for unanalysable archives', () => {
 
   test('an archive that does analyse files still exits 0', () => {
     const lines = [
-      '29/Mar/2026:00:00:00 +0000 [1] -> GET /content/site.html HTTP/1.1 [cm-p167805-e1796674-aem-author-5795b955bb-6slp7]',
-      '29/Mar/2026:00:00:01 +0000 [1] <- 200 text/html 42ms [cm-p167805-e1796674-aem-author-5795b955bb-6slp7]'
+      '29/Mar/2026:00:00:00 +0000 [1] -> GET /content/site.html HTTP/1.1 [cm-p12345-e67890-aem-author-5795b955bb-6slp7]',
+      '29/Mar/2026:00:00:01 +0000 [1] <- 200 text/html 42ms [cm-p12345-e67890-aem-author-5795b955bb-6slp7]'
     ].join('\n');
     const zipped = path.join(tempDir, 'good.zip');
     fs.writeFileSync(zipped, buildZip({ 'author_aemrequest.log': lines }));

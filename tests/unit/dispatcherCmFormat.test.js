@@ -16,10 +16,10 @@ describe('Cloud Manager / AMS dispatcher format', () => {
   });
 
   test('CLF timestamp with zone and pod bracket parses', () => {
-    const entry = parseDispatcherLine('[17/Jul/2020:23:48:06 +0000] [I] [cm-p12904-e25628-aem-publish-6c5f7c9dbd-mzcvr] "GET /content/wknd/us/en/adventures.html" - 475ms [publishfarm/0] [action miss] "publish-p12904-e25628.adobeaemcloud.com"');
+    const entry = parseDispatcherLine('[17/Jul/2020:23:48:06 +0000] [I] [cm-p12346-e67891-aem-publish-6c5f7c9dbd-mzcvr] "GET /content/wknd/us/en/adventures.html" - 475ms [publishfarm/0] [action miss] "publish-p12346-e67891.adobeaemcloud.com"');
 
     expect(entry).not.toBeNull();
-    expect(entry.pod).toBe('cm-p12904-e25628-aem-publish-6c5f7c9dbd-mzcvr');
+    expect(entry.pod).toBe('cm-p12346-e67891-aem-publish-6c5f7c9dbd-mzcvr');
     expect(entry.pid).toBeNull();
     expect(entry.method).toBe('GET');
     expect(entry.url).toBe('/content/wknd/us/en/adventures.html');

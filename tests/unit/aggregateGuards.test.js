@@ -44,8 +44,8 @@ describe('aggregate guards (no NaN in summaries)', () => {
   test('a request log with no response lines reports null average, not NaN (issue #22)', async () => {
     const file = path.join(tempDir, 'request-truncated.log');
     fs.writeFileSync(file, [
-      '29/Mar/2026:00:00:00 +0000 [1] -> GET /content/site.html HTTP/1.1 [cm-p167805-e1796674-aem-author-5795b955bb-6slp7]',
-      '29/Mar/2026:00:00:02 +0000 [2] -> POST /content/site.json HTTP/1.1 [cm-p167805-e1796674-aem-author-5795b955bb-6slp7]'
+      '29/Mar/2026:00:00:00 +0000 [1] -> GET /content/site.html HTTP/1.1 [cm-p12345-e67890-aem-author-5795b955bb-6slp7]',
+      '29/Mar/2026:00:00:02 +0000 [2] -> POST /content/site.json HTTP/1.1 [cm-p12345-e67890-aem-author-5795b955bb-6slp7]'
     ].join('\n'));
 
     const result = await analyzeRequestLog(file);

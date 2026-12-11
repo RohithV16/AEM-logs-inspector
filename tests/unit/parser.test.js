@@ -281,12 +281,12 @@ describe('parser - access log parsing', () => {
   test('parseAccessLine parses the documented aemaccess line format', () => {
     // Adobe "AEM HTTP Access Logging": pod, client, user, unbracketed timestamp,
     // quoted request, status, bytes, referrer, user agent.
-    const line = 'cm-p1234-e26813-aem-author-59555cb5b8-8kgr2 192.168.1.100 example@adobe.com 04/Apr/2026:00:00:06 +0000 "GET /content/site.html HTTP/1.1" 200 4521 "https://ref" "curl/8.0"';
+    const line = 'cm-p12345-e67892-aem-author-59555cb5b8-8kgr2 192.168.1.100 example@adobe.com 04/Apr/2026:00:00:06 +0000 "GET /content/site.html HTTP/1.1" 200 4521 "https://ref" "curl/8.0"';
     const entry = parseAccessLine(line);
 
     expect(entry).not.toBeNull();
     expect(entry.type).toBe('access');
-    expect(entry.pod).toBe('cm-p1234-e26813-aem-author-59555cb5b8-8kgr2');
+    expect(entry.pod).toBe('cm-p12345-e67892-aem-author-59555cb5b8-8kgr2');
     expect(entry.clientIp).toBe('192.168.1.100');
     expect(entry.user).toBe('example@adobe.com');
     expect(entry.method).toBe('GET');
@@ -300,11 +300,11 @@ describe('parser - access log parsing', () => {
 
   test('parseAccessLine parses the documented httpdaccess line format', () => {
     // Adobe "Apache HTTPD Web Server Access Log": pod, "-", "-", unbracketed ts.
-    const line = 'cm-p1234-e5678-aem-publish-b86c6b466-qpfvp - - 17/Jul/2020:09:14:41 +0000 "GET /content/a.html HTTP/1.1" 200 715 "-" "Mozilla/5.0"';
+    const line = 'cm-p12345-e67894-aem-publish-b86c6b466-qpfvp - - 17/Jul/2020:09:14:41 +0000 "GET /content/a.html HTTP/1.1" 200 715 "-" "Mozilla/5.0"';
     const entry = parseAccessLine(line);
 
     expect(entry).not.toBeNull();
-    expect(entry.pod).toBe('cm-p1234-e5678-aem-publish-b86c6b466-qpfvp');
+    expect(entry.pod).toBe('cm-p12345-e67894-aem-publish-b86c6b466-qpfvp');
     expect(entry.clientIp).toBe('');
     expect(entry.user).toBe('');
     expect(entry.status).toBe(200);
@@ -353,7 +353,7 @@ describe('parser - filename, family, and type detection', () => {
   test('detectLogFamilyFromLine identifies all families', () => {
     expect(detectLogFamilyFromLine('[Sun Oct 24 07:15:23 2026] [D] [pid 1234] msg')).toBe('aem-dispatcher');
     expect(detectLogFamilyFromLine('[Fri Mar 29 14:30:15 2026] [proxy:error] [pid 1234:tid 5678] AH00898: err')).toBe('httpd-error');
-    expect(detectLogFamilyFromLine('cm-p1234-e26813-aem-author-59555cb5b8-8kgr2 - example@adobe.com 30/Apr/2020:17:37:14 +0000 "GET /test HTTP/1.1" 200 100 "-" "curl"')).toBe('aem-access');
+    expect(detectLogFamilyFromLine('cm-p12345-e67892-aem-author-59555cb5b8-8kgr2 - example@adobe.com 30/Apr/2020:17:37:14 +0000 "GET /test HTTP/1.1" 200 100 "-" "curl"')).toBe('aem-access');
     expect(detectLogFamilyFromLine('192.168.1.1 - - [29/Mar/2026:14:30:15 +0000] "GET /test HTTP/1.1" 200 100')).toBe('apache-access');
     expect(detectLogFamilyFromLine('04/Apr/2026:00:00:06 +0000 [17980] -> GET /test HTTP/1.1 [pod]')).toBe('aem-request');
     expect(detectLogFamilyFromLine('29.03.2026 14:30:15.123 [qtp-1] *ERROR* [com.example.Logger] msg')).toBe('aem-error');
@@ -364,7 +364,7 @@ describe('parser - filename, family, and type detection', () => {
     expect(detectLogTypeFromLine('[Sun Oct 24 07:15:23 2026] [D] [pid 1234] msg')).toBe('dispatcher');
     expect(detectLogTypeFromLine('[Fri Mar 29 14:30:15 2026] [proxy:error] [pid 1234:tid 5678] AH00898: err')).toBe('httpderror');
     expect(detectLogTypeFromLine('192.168.1.1 - - [29/Mar/2026:14:30:15 +0000] "GET /test HTTP/1.1" 200 100')).toBe('access');
-    expect(detectLogTypeFromLine('cm-p1234-e26813-aem-author-59555cb5b8-8kgr2 - example@adobe.com 30/Apr/2020:17:37:14 +0000 "GET /test HTTP/1.1" 200 100 "-" "curl"')).toBe('access');
+    expect(detectLogTypeFromLine('cm-p12345-e67892-aem-author-59555cb5b8-8kgr2 - example@adobe.com 30/Apr/2020:17:37:14 +0000 "GET /test HTTP/1.1" 200 100 "-" "curl"')).toBe('access');
   });
 
   test('detectLogSignature detects signatures from file content', async () => {

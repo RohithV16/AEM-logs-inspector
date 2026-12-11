@@ -77,7 +77,7 @@ describe('batch payload aggregates the pod the filter offers', () => {
   test('pods and packageThreads are keyed by the pod token, matching filterOptions', async () => {
     const result = await analyzeBatch([path.join(FIXTURES, 'author_aemerror.log')]);
 
-    const pod = 'cm-p167805-e1796674-aem-author-5795b955bb-6slp7';
+    const pod = 'cm-p12345-e67890-aem-author-5795b955bb-6slp7';
     expect(result.filterOptions.pods).toEqual([pod]);
     // The filter offered the pod while the aggregate was empty: the normalized
     // event carries `pod`, not `instanceId`.

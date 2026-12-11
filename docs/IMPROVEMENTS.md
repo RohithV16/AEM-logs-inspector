@@ -18,6 +18,23 @@ Last updated by the 10-minute sweep; keep the headings stable so appends merge.
 
 ## Semantics that need a decision
 
+### IMP-37 · Record shapes the parsers reject (documented, not yet supported)
+
+Six plausible shapes match no pattern. Each is rejected loudly, not half-parsed,
+and each needs a decision before it gets code: unpadded `d.M.yyyy` AEM stamps
+(`5.4.2026 00:00:00.000 …`), an access line with no `%b` bytes column
+(`"GET /a HTTP/1.1" 200`), a request line with no `HTTP/x`
+(`… [1] -> GET /a`), a single-digit CLF day (`[5/Mar/2026:…]`), a vhost before
+the client slot, and a referrer without a user-agent.
+
+Evidence: `tests/unit/formatEdgeCases.test.js` — "shapes we reject on purpose"
+asserts `supported:false` plus the reason for the first four; the vhost and
+referrer cases are in IMP-02. Matrix: `docs/LOG-FORMAT-COVERAGE.md`.
+
+Deferred: AEM writes the padded form and Cloud Manager always emits `HTTP/x` and
+`%b`, so no capture justifies widening the patterns; a lenient access pattern
+also changes detection scoring for every file.
+
 ### IMP-34 · The CLI prints a fabricated `0 ms` for CDN TTFB/TTLB when no row carries timing
 
 `src/index.js` prints `Avg TTFB:       ${payload.summary.avgTtfb} ms` and the

@@ -6,7 +6,7 @@ const { resolveLogTypeFromFileName, getLogFamily } = require('./logTypes');
 
 /**
  * Cloud Manager format: timestamp [pod] *LEVEL* [thread] logger message
- * Example: 05.04.2026 00:00:00.000 [cm-p167805-e1796674-aem-author-5795b955bb-6slp7] *INFO* [sling-default-5-...] com.example.Logger msg
+ * Example: 05.04.2026 00:00:00.000 [cm-p12345-e67890-aem-author-5795b955bb-6slp7] *INFO* [sling-default-5-...] com.example.Logger msg
  * Groups: 1=timestamp, 2=pod, 3=level, 4=thread, 5=loggerCandidate, 6=messageCandidate
  */
 const LOG_PATTERN_CLOUD = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[(cm-p[^\]]+)\] \*(\w+)\* \[([^\]]+)\] (?:([a-zA-Z][a-zA-Z0-9_.<>$]*) )?([\s\S]+)$/;
@@ -247,7 +247,14 @@ function parseHttpdErrorTimestamp(ts) {
  * @param {string} line - Raw log line
  * @returns {Object|null} Parsed entry or null if line doesn't match pattern
  */
+/** Windows/Excel exports prefix a UTF-8 BOM; readline hands it to line 1 only. */
+function stripBom(text) {
+  const value = String(text || '');
+  return value.charCodeAt(0) === 0xfeff ? value.slice(1) : value;
+}
+
 function parseLine(line) {
+  line = stripBom(line);
   // Try HTTP context format first (more specific): [ip [id] METHOD path HTTP/v] logger message
   const httpMatch = line.match(LOG_PATTERN_HTTP);
   if (httpMatch) {
@@ -599,14 +606,26 @@ async function detectLogSignature(filePath) {
     );
   }
 
+  /* A file that mixes dialects (error + request, say) is analysed as one type,
+     so the minority rows are dropped. That is the documented contract, but it
+     used to happen silently: a 3-line file with 1 error and 2 request rows
+     reported 1 row with no warning at all. Say which parser lost. */
+  const runnerUp = ranked[1];
+  const secondType = runnerUp ? runnerUp[0] : null;
+  const secondMatches = runnerUp ? runnerUp[1] : 0;
+  const mixedSuffix = secondType && secondType !== bestType && secondMatches >= 1
+    && secondMatches / considered >= 0.1
+    ? ` ${secondMatches} of ${considered} sampled line(s) also matched the ${secondType} parser; a file that mixes log types is analysed as ${bestType} only.`
+    : '';
+
   if (bestMatches > 0 && (matchRatio >= DETECTION_MIN_MATCH_RATIO || filenameType === bestType)) {
-    const warning = matchRatio < DETECTION_MIN_MATCH_RATIO
+    const warning = (matchRatio < DETECTION_MIN_MATCH_RATIO
       ? `Only ${bestMatches} of ${considered} sampled lines matched the ${bestType} parser.`
-      : '';
+      : '') + mixedSuffix;
     return buildSignatureFromLogType(bestType, 'content', sampleLines, {
       ...baseMeta,
       logFamily: familyFromScores(bestType, scores),
-      warning
+      warning: warning.trim()
     });
   }
 
@@ -615,7 +634,7 @@ async function detectLogSignature(filePath) {
     // still reported: the dashboard shows the warning instead of an empty page.
     return buildSignatureFromLogType(filenameType, 'filename', sampleLines, {
       ...baseMeta,
-      warning: `The file name suggests "${filenameType}" but only ${scores.counts[filenameType]} of ${considered} sampled lines matched that parser.`
+      warning: (`The file name suggests "${filenameType}" but only ${scores.counts[filenameType]} of ${considered} sampled lines matched that parser.` + mixedSuffix).trim()
     });
   }
 
@@ -915,6 +934,7 @@ async function* createAccessLogStreamFromLines(lines) {
  * @returns {Object|null} Parsed request/response or null if not matched
  */
 function parseRequestLine(line) {
+  line = stripBom(line);
   // Try request line (->) - outbound from AEM
   let match = line.match(REQUEST_PATTERN);
   if (match) {
@@ -1028,12 +1048,21 @@ async function* createRequestLogStreamFromLines(lines) {
 function parseCDNLine(line) {
   try {
     const obj = JSON.parse(line.trim());
+    /* CloudFront-shaped exports quote their numbers ("ttfb":"12"). Passing the
+       strings through made the service concatenate them — `totalTtfb += ttfb`
+       with 0 + "12" + "100" is the string "012100", so two requests averaged
+       6050 ms instead of 56. Coerce at the boundary. */
+    const toFiniteNumber = (value) => {
+      if (value === null || value === undefined || value === '') return null;
+      const numeric = Number(value);
+      return Number.isFinite(numeric) ? numeric : null;
+    };
     // Require timestamp and status - these are essential for analysis
     if (obj.timestamp && obj.status) {
       return {
         timestamp: obj.timestamp,
-        ttfb: obj.ttfb,      // Time To First Byte - server processing time
-        ttlb: obj.ttlb,      // Time To Last Byte - total response time
+        ttfb: toFiniteNumber(obj.ttfb),      // Time To First Byte - server processing time
+        ttlb: toFiniteNumber(obj.ttlb),      // Time To Last Byte - total response time
         clientIp: obj.cli_ip,
         clientCountry: obj.cli_country,
         clientRegion: obj.cli_region,
@@ -1047,8 +1076,8 @@ function parseCDNLine(line) {
         contentType: obj.res_ctype,
         cache: obj.cache,    // HIT/MISS/MODIFIED - cache efficiency indicator
         debug: obj.debug,
-        resAge: obj.res_age, // Cache age in seconds
-        status: obj.status,
+        resAge: toFiniteNumber(obj.res_age), // Cache age in seconds
+        status: toFiniteNumber(obj.status),
         pop: obj.pop,        // Point of Presence - geographic location
         rules: obj.rules,   // CDN rules fired for this request
         alerts: obj.alerts,
