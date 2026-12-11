@@ -266,10 +266,12 @@ and merged hours 00–09 of a request log into one bucket.
   falling to epoch 0 and dragging hours-apart events into one incident.
 - Every filter option the batch publishes is honoured by the batch matcher:
   `pod`, `clientIp`, `farm`, `filterAction`, `module`, `errorCode` (`code`),
-  `method`, `status`, `cache`
-  (`cacheStatus`), `country`, `pop`, `host`, `sourceFile`, `hourOfDay`, `level`,
+  `method`, `status` (`httpStatus`), `cache`
+  (`cacheStatus`), `country` (`clientCountry`), `pop`, `host`, `sourceFile`, `hourOfDay`, `level`,
   `logger`, `thread`, `package`, `exception`, `category`, `minTime`/`maxTime`
-  (aliases of `minResponseTime`/`maxResponseTime`). The free-text `search`
+  (aliases of `minResponseTime`/`maxResponseTime`); an alias is honoured whether
+  it arrives at the top level or inside `filters`, the two positions the
+  dashboard uses. The free-text `search`
   reads log content only — matching the file name returned every row of that
   file in the table and the CSV while the single-file view returned none. The
   content includes the Apache error `module` and `errorCode` columns, which the

@@ -691,8 +691,19 @@ function buildBatchEventMatcher(filters = {}) {
   const logType = String(filters.logType || '').trim();
   const sourceFile = String(filters.sourceFile || '').trim();
   const method = String(filters.method || '').trim();
-  const status = filters.status !== undefined && filters.status !== null && filters.status !== ''
-    ? Number(filters.status)
+  /* LOG-TYPES.md §6 publishes `status`/`httpStatus` and `country`/`clientCountry`
+     as one vocabulary, and the dashboard sends the pair either at the top level
+     or inside `filters`. buildBatchFiltersFromBody() rewrites only the top-level
+     spelling, so a nested alias reached the matcher as an unknown key and the
+     batch answered every row with success:true while /api/filter (which
+     normalises inside `filters`) and the canonical spelling filtered. Read both
+     spellings here, like the existing minTime/cacheStatus/code aliases: every
+     batch route goes through this matcher. */
+  const statusRaw = filters.status !== undefined && filters.status !== null && String(filters.status).trim() !== ''
+    ? filters.status
+    : filters.httpStatus;
+  const status = statusRaw !== undefined && statusRaw !== null && String(statusRaw).trim() !== ''
+    ? Number(statusRaw)
     : null;
   const pod = String(filters.pod || '').trim();
   const clientIp = String(filters.clientIp || '').trim();
@@ -708,7 +719,7 @@ function buildBatchEventMatcher(filters = {}) {
   const module = String(filters.module || '').trim();
   const errorCode = String(filters.errorCode || filters.code || '').trim();
   const cache = String(filters.cache || filters.cacheStatus || '').trim();
-  const country = String(filters.country || '').trim();
+  const country = String(filters.country || filters.clientCountry || '').trim();
   const pop = String(filters.pop || '').trim();
   const host = String(filters.host || '').trim();
   const minResponseTime = filters.minResponseTime ?? filters.minTime ?? null;
