@@ -202,12 +202,13 @@ async function analyzeCDNLog(filePath, onProgress, options = {}) {
  * @returns {function} Filter function that returns true for matching entries
  */
 function buildCDNFilter(filters = {}) {
-  const { method, status, cache, country, pop, host, minTtfb, maxTtfb, minTtlb, maxTtlb, from, to } = filters;
+  const { method, status, cache, country, pop, host, minTtfb, maxTtfb, minTtlb, maxTtlb, from, to, search } = filters;
   const targetStatus = status ? Number(status) : null;
   const targetMinTtfb = minTtfb ? Number(minTtfb) : null;
   const targetMaxTtfb = maxTtfb ? Number(maxTtfb) : null;
   const targetMinTtlb = minTtlb ? Number(minTtlb) : null;
   const targetMaxTtlb = maxTtlb ? Number(maxTtlb) : null;
+  const searchTerm = search === undefined || search === null ? '' : String(search).trim().toLowerCase();
 
   /* Pre-normalize date filters to ensure consistent UTC-based comparison.
      Shared helper so a zone-less bound is UTC (T- or space-separated) and an
@@ -232,6 +233,32 @@ function buildCDNFilter(filters = {}) {
     if (targetMaxTtfb && (entry.ttfb || 0) > targetMaxTtfb) return false;
     if (targetMinTtlb && (entry.ttlb || 0) < targetMinTtlb) return false;
     if (targetMaxTtlb && (entry.ttlb || 0) > targetMaxTtlb) return false;
+
+    /* `search` was accepted by /api/raw-events and /api/filter and then
+       ignored here, so a CDN search returned the whole file with success:true
+       while /api/raw-events/batch filtered the same rows through
+       buildSearchText. Search the same content the batch does. */
+    if (searchTerm) {
+      const searchText = [
+        entry.url,
+        entry.method,
+        entry.status,
+        entry.responseTime,
+        entry.cache,
+        entry.clientIp,
+        entry.clientCountry,
+        entry.clientRegion,
+        entry.pop,
+        entry.host,
+        entry.requestId,
+        entry.userAgent,
+        entry.contentType
+      ]
+        .filter(value => value !== null && value !== undefined && value !== '')
+        .join(' ')
+        .toLowerCase();
+      if (!searchText.includes(searchTerm)) return false;
+    }
 
     /* Date Range Filtering - CDN entries use ISO timestamps */
     if (fromDate || toDate) {

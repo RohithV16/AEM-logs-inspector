@@ -241,7 +241,11 @@ and merged hours 00–09 of a request log into one bucket.
   term with `entry.url` only, so a search for a pod, an IP or a status the row
   renders returned none while the batch returned the row — and a record whose
   request line is `"-"` skipped the comparison altogether, so a term no field
-  contained still listed it.
+  contained still listed it. The single-file CDN view now searches `url`,
+  `method`, `status`, `cache`, `clientIp`, `country`, `pop`, `host`,
+  `requestId`, `userAgent` and `contentType`; `buildCDNFilter` used to accept
+  `search` and ignore it, so a CDN search returned the whole file with
+  `success:true` while the batch filtered the same rows.
 - The batch page reports `levelCounts` for the level-agnostic filter set, like
   the single-file page and `/api/raw-events/multi-error`: the level tabs stay a
   partition of every matching row while the table pages only the selected
