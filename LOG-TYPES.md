@@ -295,9 +295,11 @@ and merged hours 00–09 of a request log into one bucket.
   the single-file page and `/api/raw-events/multi-error`: the level tabs stay a
   partition of every matching row while the table pages only the selected
   level, so selecting `WARN` no longer zeroes the `ERROR` tab's count.
-- A batch summary and the single-file summary of the same access log now carry
-  the same aggregates: `totalRequests`, `avgResponseTime`, `p50/p95/p99`,
-  `slowRequests`, `totalBytes` and the `methods`/`statuses`/`clientIps` buckets.
+- A batch summary and the single-file summary of the same request or access log
+  now carry the same aggregates: `totalRequests`, `avgResponseTime`,
+  `p50/p95/p99`, `slowRequests`, `totalBytes` and the
+  `methods`/`statuses`/`clientIps` buckets. This holds for `/api/analyze/batch`,
+  `/api/filter/batch` and `/api/raw-events/batch`, not just the analysis payload.
   A record with no timing column contributes **no** latency sample, so a log
   without durations reports `null` (`n/a` in the CLI) instead of a measured
   `0 ms`.

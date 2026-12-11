@@ -11,7 +11,8 @@ const {
   analyzeMergedErrorFilters: analyzeMergedErrorFiltersFromBatch,
   collectBatchEvents,
   countAndExtractBatchEntries,
-  buildBatchEventMatcher
+  buildBatchEventMatcher,
+  nearestRank
 } = require('./batchAnalysisService');
 
 function summarizeSourceTypes(sources = []) {
@@ -85,6 +86,10 @@ function createEmptyTypeStats() {
     totalRequests: 0,
     totalErrors: 0,
     totalWarnings: 0,
+    responseTimes: [],
+    totalResponseTime: 0,
+    slowRequests: 0,
+    totalBytes: 0,
     cacheHits: 0,
     cacheMisses: 0,
     loggers: {},
@@ -128,6 +133,22 @@ function collectTypeStats(stats, event) {
     incrementBucket(stats.statuses, event.status);
     if (event.logType === 'access') {
       incrementBucket(stats.clientIps, event.clientIp);
+    }
+    /* LOG-TYPES.md §6 promises the batch summary carries the same latency and
+       transfer aggregates as the single-file summary. /api/filter/batch and
+       /api/raw-events/batch never accumulated them, so the filtered summary of
+       an access batch answered testRequests only and the request batch answered
+       nothing at all. Same rule as analyzeRequestLog(): a record without a
+       duration contributes no sample. */
+    if (event.logType !== 'cdn') {
+      if (Number.isFinite(event.responseTime)) {
+        stats.responseTimes.push(event.responseTime);
+        stats.totalResponseTime += event.responseTime;
+        if (event.responseTime > 1000) stats.slowRequests++;
+      }
+      if (Number.isFinite(Number(event.bytes)) && Number(event.bytes) > 0) {
+        stats.totalBytes += Number(event.bytes);
+      }
     }
   }
 
@@ -225,15 +246,30 @@ function finalizeTypeStats(stats, batchLogType, baseSummary = {}) {
     categories: Object.keys(stats.categories || {}).sort()
   };
 
+  /* The single-file request/access summaries publish avg/p50/p95/p99,
+     slowRequests and totalBytes; the batch summary advertised the same contract
+     (LOG-TYPES.md §6) but only ever answered totalRequests. */
+  const httpSummary = (summary) => {
+    const sorted = [...(stats.responseTimes || [])].sort((a, b) => a - b);
+    const totalTime = sorted.reduce((sum, value) => sum + value, 0);
+    return {
+      ...summary,
+      totalRequests: stats.totalRequests,
+      avgResponseTime: sorted.length ? Math.round(totalTime / sorted.length) : null,
+      p50ResponseTime: nearestRank(sorted, 0.5),
+      p95ResponseTime: nearestRank(sorted, 0.95),
+      p99ResponseTime: nearestRank(sorted, 0.99),
+      slowRequests: stats.slowRequests || 0,
+      totalBytes: stats.totalBytes || 0
+    };
+  };
+
   if (batchLogType === 'request' || batchLogType === 'access') {
     response.methods = stats.methods;
     response.statuses = stats.statuses;
     response.pods = stats.pods;
     if (batchLogType === 'access') response.clientIps = stats.clientIps;
-    response.summary = {
-      ...baseSummary,
-      totalRequests: stats.totalRequests
-    };
+    response.summary = httpSummary(baseSummary);
   } else if (batchLogType === 'cdn') {
     const totalRequests = stats.totalRequests;
     const cacheHitRatio = totalRequests > 0 ? ((stats.cacheHits / totalRequests) * 100).toFixed(1) : '0.0';
@@ -259,12 +295,11 @@ function finalizeTypeStats(stats, batchLogType, baseSummary = {}) {
     response.countries = stats.countries;
     response.pops = stats.pops;
     response.hosts = stats.hosts;
-    response.summary = {
+    response.summary = httpSummary({
       ...baseSummary,
-      totalRequests: stats.totalRequests,
       totalErrors: stats.totalErrors,
       totalWarnings: stats.totalWarnings
-    };
+    });
   } else {
     response.summary = { ...baseSummary };
   }

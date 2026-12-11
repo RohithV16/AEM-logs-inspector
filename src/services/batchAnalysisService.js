@@ -190,6 +190,23 @@ function trackErrorEntry(tracker, entry) {
   }
 }
 
+/* Latency and size belong to the record, not to its status, and a record with no
+   timing column must not contribute a sample — counting it as 0 ms made a file
+   without timings report "0 ms p50" as if it had measured one. Request and
+   access records both carry these fields; the request tracker used to ignore
+   them, so a batch of request logs had no latency while the single-file summary
+   published avg/p50/p95/p99, slowRequests and totalBytes. */
+function trackHttpTiming(tracker, entry) {
+  if (Number.isFinite(entry.responseTime)) {
+    tracker.responseTimes.push(entry.responseTime);
+    tracker.totalResponseTime += entry.responseTime;
+    if (entry.responseTime > 1000) tracker.slowRequests++;
+  }
+  if (Number.isFinite(Number(entry.bytes)) && Number(entry.bytes) > 0) {
+    tracker.totalBytes += Number(entry.bytes);
+  }
+}
+
 function trackRequestEntry(tracker, entry) {
   tracker.totalRequests++;
 
@@ -206,6 +223,8 @@ function trackRequestEntry(tracker, entry) {
     const urlKey = entry.url.split('?')[0];
     tracker.urls[urlKey] = (tracker.urls[urlKey] || 0) + 1;
   }
+
+  trackHttpTiming(tracker, entry);
 
   if (entry.timestamp) {
     const hour = entryHour(entry);
@@ -266,17 +285,7 @@ function trackAccessEntry(tracker, entry) {
     tracker.urls[urlKey] = (tracker.urls[urlKey] || 0) + 1;
   }
 
-  /* Latency and size belong to the record, not to its status, and a record with
-     no timing column must not contribute a sample — counting it as 0 ms made a
-     file without timings report "0 ms p50" as if it had measured one. */
-  if (Number.isFinite(entry.responseTime)) {
-    tracker.responseTimes.push(entry.responseTime);
-    tracker.totalResponseTime += entry.responseTime;
-    if (entry.responseTime > 1000) tracker.slowRequests++;
-  }
-  if (Number.isFinite(Number(entry.bytes)) && Number(entry.bytes) > 0) {
-    tracker.totalBytes += Number(entry.bytes);
-  }
+  trackHttpTiming(tracker, entry);
 
   if (entry.timestamp) {
     const hour = entryHour(entry);
@@ -434,10 +443,10 @@ function createSourceSummary(tracker) {
     totalEvents: tracker.matchedEvents
   };
 
-  // Access logs answer the same questions as the single-file view: latency
-  // distribution and transfer size. Absent timing stays null instead of 0 so a
-  // file without a timing column is not reported as "0 ms".
-  if (tracker.logType === 'access') {
+  // Request and access logs answer the same questions as their single-file
+  // views: latency distribution and transfer size. Absent timing stays null
+  // instead of 0 so a file without a timing column is not reported as "0 ms".
+  if (tracker.logType === 'access' || tracker.logType === 'request') {
     const sorted = [...tracker.responseTimes].sort((a, b) => a - b);
     summary.avgResponseTime = sorted.length ? Math.round(tracker.totalResponseTime / sorted.length) : null;
     summary.p50ResponseTime = nearestRank(sorted, 0.5);
@@ -1129,7 +1138,9 @@ function finalizeBatchPayload(contexts, matchedEvents, totalFiles) {
     summary.totalWarnings += tracker.totalWarnings;
     summary.totalRequests += tracker.totalRequests;
 
-    if (tracker.logType === 'access') {
+    // Request and access records are both timed HTTP records; the batch summary
+    // must aggregate the same samples the single-file summaries counted.
+    if (tracker.logType === 'access' || tracker.logType === 'request') {
       accessSamples.push(...tracker.responseTimes);
       summary.totalBytes = (summary.totalBytes || 0) + tracker.totalBytes;
       summary.slowRequests = (summary.slowRequests || 0) + tracker.slowRequests;
@@ -1139,9 +1150,9 @@ function finalizeBatchPayload(contexts, matchedEvents, totalFiles) {
     tracker.uniqueWarningMessages.forEach(message => uniqueWarnings.add(message));
   });
 
-  // Merged latency across every access source, same fields and same percentile
-  // definition as the single-file view.
-  if (contexts.some(context => context.tracker.logType === 'access')) {
+  // Merged latency across every timed HTTP source (request and access), same
+  // fields and same percentile definition as the single-file view.
+  if (contexts.some(context => context.tracker.logType === 'access' || context.tracker.logType === 'request')) {
     const sorted = [...accessSamples].sort((a, b) => a - b);
     const totalTime = sorted.reduce((sum, value) => sum + value, 0);
     summary.avgResponseTime = sorted.length ? Math.round(totalTime / sorted.length) : null;
@@ -1241,5 +1252,8 @@ module.exports = {
   analyzeMergedErrorFilters,
   buildBatchEventMatcher,
   collectBatchEvents,
-  countAndExtractBatchEntries
+  countAndExtractBatchEntries,
+  // Shared percentile definition: the filtered batch summary must use the same
+  // nearest-rank rule as this module instead of carrying another copy (IMP-10).
+  nearestRank,
 };
