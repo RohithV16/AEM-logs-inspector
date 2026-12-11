@@ -25,6 +25,9 @@ The single-file error, dispatcher and httpderror filters compile `search` with
 `buildBatchEventMatcher` lowercases the term and calls `includes()`. A literal
 term that happens to be an invalid regex — a method signature, `read(`, `[` —
 is therefore rejected by the table and matched by the batch table and the CSV.
+The request/access and CDN single-file filters now also compare literally
+(`buildRequestFilter`, `buildCDNFilter`), so they sit on the batch side of the
+split even though `/api/filter` still validates their `search` as a regex.
 
 Evidence:
 `POST /api/raw-events {filePath: tests/fixtures/author_aemerror.log, logType:"error", search:"read("}`
@@ -248,6 +251,25 @@ Deferred: CLI validation is a small, self-contained change, but the right
 behaviour (clamp to 1, or reject with usage) is a product decision.
 
 ## Duplication and architecture
+
+### IMP-29 · Three hand-maintained free-text field lists, one per service
+
+`buildSearchText()` (batch), `buildRequestFilter()` (request/access) and
+`buildCDNFilter()` (CDN) each join their own list of fields for `search`, and
+the lists drifted: the batch searched `pod` while the request filter searched
+`entry.url` only, and the CDN filter accepted `search` and ignored it. Both were
+fixed by copying the batch's field set into the other service (sweeps #55 and
+#56), i.e. by hand, a third time. A fourth path (dispatcher) has no list at all
+because it searches the raw line.
+
+Evidence: `search: "x2m4q"` on `tests/fixtures/request_search_fields_access.log`
+returned 0 rows from `/api/raw-events` and 1 from `/api/raw-events/batch`;
+`search: "MISS"` on `cdn_2026-03-29.log` returned 2 (all rows) and 1.
+
+Deferred: one `buildSearchText(logType, entry)` shared by every filter is a
+refactor, not a defect. The live risk is that the next field added to a row (or
+renamed in the parser) becomes searchable in one view and not the others —
+which is the exact bug class the last two sweeps fixed one service at a time.
 
 ### IMP-09 · The dashboard re-implements the hourly-key parser (broke CI once)
 
