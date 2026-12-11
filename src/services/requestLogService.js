@@ -204,6 +204,11 @@ function buildRequestFilter(filters = {}) {
   const targetStatus = status ? Number(status) : null;
   const targetMinTime = minTime ? Number(minTime) : null;
   const targetMaxTime = maxTime ? Number(maxTime) : null;
+  /* Trim and lowercase once: the term used to be compared with `entry.url`
+     only, so a search for a pod, a client IP, a method or a status the row
+     renders (and the batch matcher searches through buildSearchText) returned
+     no rows with success:true. */
+  const searchTerm = search === undefined || search === null ? '' : String(search).trim().toLowerCase();
 
   /* Pre-normalize date filters to ensure consistent UTC-based comparison.
      Delegate to the shared helper: a zone-less bound means UTC whether it is
@@ -275,9 +280,36 @@ function buildRequestFilter(filters = {}) {
       }
     }
 
-    if (search && entry.url && !entry.url.toLowerCase().includes(search.toLowerCase())) {
-      if (process.env.DEBUG_FILTERS) console.log('Mismatch: search');
-      return false;
+    if (searchTerm) {
+      /* Same field set the batch matcher builds for these rows (buildSearchText):
+         the request/access row renders method, status, client IP, pod and user
+         agent, so all of them are searchable, and a record whose URL is "-"
+         contributes no text instead of bypassing the filter (the old
+         `search && entry.url &&` guard let every URL-less row through, so a
+         search matched rows that did not contain the term). */
+      const searchText = [
+        entry.url,
+        entry.method,
+        entry.status,
+        entry.responseTime,
+        entry.clientIp,
+        entry.pod,
+        entry.host,
+        entry.cache,
+        entry.userAgent,
+        entry.requestId,
+        entry.pop,
+        entry.clientCountry,
+        entry.clientRegion,
+        entry.contentType
+      ]
+        .filter(value => value !== null && value !== undefined && value !== '')
+        .join(' ')
+        .toLowerCase();
+      if (!searchText.includes(searchTerm)) {
+        if (process.env.DEBUG_FILTERS) console.log('Mismatch: search');
+        return false;
+      }
     }
     
     return true;

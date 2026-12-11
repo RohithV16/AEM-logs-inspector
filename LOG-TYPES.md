@@ -235,6 +235,13 @@ and merged hours 00–09 of a request log into one bucket.
   single-file httpderror search already read, and the `pod` (Cloud Manager
   instance id) the row's JSON pane renders — a batch search for a pod used to
   return no rows while the single-file httpderror view matched the same text.
+  The single-file request/access view searches the same content: `method`,
+  `url`, `status`, `responseTime`, `clientIp`, `pod`, `host`, `cache`,
+  `userAgent`, `requestId` and the CDN/tenant fields. It used to compare the
+  term with `entry.url` only, so a search for a pod, an IP or a status the row
+  renders returned none while the batch returned the row — and a record whose
+  request line is `"-"` skipped the comparison altogether, so a term no field
+  contained still listed it.
 - The batch page reports `levelCounts` for the level-agnostic filter set, like
   the single-file page and `/api/raw-events/multi-error`: the level tabs stay a
   partition of every matching row while the table pages only the selected
