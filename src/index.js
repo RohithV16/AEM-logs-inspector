@@ -259,7 +259,10 @@ function printAnalysisPayload(payload) {
     (payload.modules || []).slice(0, 10).forEach((entry, index) => {
       console.log(`${index + 1}. [${entry.count}x] ${entry.module}`);
     });
-    console.log('\n--- Top Recurring Errors ---');
+    console.log('\n--- Top Recurring Messages ---');
+    // `groupedMessages` is level-agnostic (each group carries its `level`), so
+    // this section also lists warnings and notices. The heading used to say
+    // "Errors", which claimed a level the rows below it did not all have.
     (payload.groupedMessages || []).slice(0, 10).forEach((entry, index) => {
       console.log(`${index + 1}. [${entry.count}x] ${String(entry.message || '').substring(0, 120)}`);
     });
