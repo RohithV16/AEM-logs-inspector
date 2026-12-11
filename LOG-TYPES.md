@@ -230,7 +230,13 @@ and merged hours 00–09 of a request log into one bucket.
   `logger`, `thread`, `package`, `exception`, `category`, `minTime`/`maxTime`
   (aliases of `minResponseTime`/`maxResponseTime`). The free-text `search`
   reads log content only — matching the file name returned every row of that
-  file in the table and the CSV while the single-file view returned none.
+  file in the table and the CSV while the single-file view returned none. The
+  content includes the Apache error `module` and `errorCode` columns, which the
+  single-file httpderror search already read.
+- The batch page reports `levelCounts` for the level-agnostic filter set, like
+  the single-file page and `/api/raw-events/multi-error`: the level tabs stay a
+  partition of every matching row while the table pages only the selected
+  level, so selecting `WARN` no longer zeroes the `ERROR` tab's count.
 - A batch summary and the single-file summary of the same access log now carry
   the same aggregates: `totalRequests`, `avgResponseTime`, `p50/p95/p99`,
   `slowRequests`, `totalBytes` and the `methods`/`statuses`/`clientIps` buckets.

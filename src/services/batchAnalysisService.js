@@ -615,7 +615,13 @@ function buildSearchText(event) {
     event.contentType,
     event.rules,
     event.alerts,
-    event.stackTrace
+    event.stackTrace,
+    // Apache error rows carry their module and error code outside the message
+    // ("[proxy:error] ... AH00898: …"). The single-file httpderror search reads
+    // entry.errorCode and the raw line, so a code the table displays matched
+    // there and returned nothing here — and in the batch CSV.
+    event.module,
+    event.errorCode
   ]
     .filter(value => value !== null && value !== undefined && value !== '')
     .join(' ')
@@ -862,19 +868,41 @@ async function collectBatchEvents(input, filters = {}, options = {}) {
   return events;
 }
 
-async function countAndExtractBatchEntries(input, filters = {}, page = 1, pageSize = 50) {
+async function countAndExtractBatchEntries(input, filters = {}, page = 1, pageSize = 50, options = {}) {
   const filePaths = normalizeBatchTargets(input);
   const matcher = buildBatchEventMatcher(filters);
+  /* The level tabs are a partition of the level-agnostic result: the single-file
+     page (extractPageWithBaseCounts) and /api/raw-events/multi-error both report
+     the distribution for every level while paging only the selected one. This
+     page reported the filtered distribution instead, so selecting WARN zeroed
+     the ERROR tab. Re-stream with the level dropped when the caller asks for the
+     base counts, and apply the full matcher per event instead. */
+  const levelFilterActive = Boolean(
+    String(filters.level || filters.severity || '').trim() &&
+    String(filters.level || filters.severity || '').trim().toUpperCase() !== 'ALL'
+  );
+  const wantBaseLevelCounts = options.baseLevelCounts === true && levelFilterActive;
+  const levelAgnosticFilters = { ...filters };
+  delete levelAgnosticFilters.level;
+  delete levelAgnosticFilters.severity;
+  const iteratorMatcher = wantBaseLevelCounts ? buildBatchEventMatcher(levelAgnosticFilters) : matcher;
+  const baseLevelCounts = { ALL: 0, ERROR: 0, WARN: 0, INFO: 0, DEBUG: 0 };
   const entries = [];
   const stats = createEmptyMergedErrorStats();
   let total = 0;
   let skipped = (page - 1) * pageSize;
 
   for await (const event of mergeNormalizedEvents(filePaths, {
-    matcher,
+    matcher: iteratorMatcher,
     compact: false,
     includeTrackers: false
   })) {
+    if (wantBaseLevelCounts) {
+      const level = String(event.level || event.severity || '').toUpperCase();
+      baseLevelCounts.ALL++;
+      if (baseLevelCounts[level] !== undefined) baseLevelCounts[level]++;
+      if (!matcher(event)) continue;
+    }
     collectMergedErrorStats(stats, event);
     total++;
     if (skipped > 0) {
@@ -889,7 +917,8 @@ async function countAndExtractBatchEntries(input, filters = {}, page = 1, pageSi
   return {
     entries,
     total,
-    ...finalizeMergedErrorStats(stats)
+    ...finalizeMergedErrorStats(stats),
+    ...(wantBaseLevelCounts ? { levelCounts: baseLevelCounts } : {})
   };
 }
 

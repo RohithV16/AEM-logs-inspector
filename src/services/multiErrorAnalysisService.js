@@ -519,7 +519,11 @@ async function getLogBatchPage(input, body = {}) {
   const { page, perPage } = normalizePagination(body);
   const batchLogType = inferBatchLogType(sources);
 
-  const pageResult = await countAndExtractBatchEntries(sources, filters, page, perPage);
+  const pageResult = await countAndExtractBatchEntries(sources, filters, page, perPage, {
+    // Same contract as the single-file page and /raw-events/multi-error: the
+    // tabs keep the counts for every level while the table pages the selected one.
+    baseLevelCounts: true
+  });
   
   /* Optimization: Re-collect non-error specific stats and correlation only if it's a mixed/request/cdn batch,
      otherwise countAndExtractBatchEntries already provided error stats. */
