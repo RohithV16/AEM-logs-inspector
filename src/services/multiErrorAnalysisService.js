@@ -1,5 +1,5 @@
 const path = require('path');
-const { detectLogType } = require('../parser');
+const { detectLogSignature } = require('../parser');
 const { resolveAnalysisTargets } = require('../utils/files');
 const { buildFilterOptionsFromStats, buildCorrelationData } = require('./correlationService');
 const { extractExceptionNames } = require('./errorLogService');
@@ -461,11 +461,36 @@ async function resolveBatchSources(input) {
   }
 
   for (const filePath of filePaths) {
-    const logType = await detectLogType(filePath);
-    sources.push({ filePath, logType });
+    /* One detection, and keep what it said about support: an unsupported member
+       (LOG-TYPES §4/5) is reported by the batch payload instead of being parsed
+       by the error-stream fallback. */
+    const signature = await detectLogSignature(filePath);
+    sources.push({
+      filePath,
+      logType: signature.logType,
+      supported: signature.supported,
+      warning: signature.unsupportedReason || ''
+    });
   }
 
   return sources;
+}
+
+/* Members of a batch that detection could not type, in the shape the batch
+   routes report them (the same report a bundle gives for a member it could not
+   analyse). */
+function collectUnsupportedSources(sources = []) {
+  return sources
+    .filter(source => source.supported === false || source.logType === 'unknown')
+    .map(source => ({
+      fileName: path.basename(source.filePath),
+      filePath: source.filePath,
+      reason: source.warning || 'Unknown log format: no supported parser matched this file.'
+    }));
+}
+
+function unsupportedWarnings(unsupportedSources = []) {
+  return unsupportedSources.map(source => `${source.fileName}: ${source.reason}`);
 }
 
 async function resolveMultiErrorSources(input) {
@@ -535,6 +560,7 @@ async function analyzeMergedErrorFilters(input, filters = {}) {
 async function analyzeLogBatchFilters(input, filters = {}) {
   const sources = await resolveBatchSources(input);
   const batchLogType = inferBatchLogType(sources);
+  const unsupportedSources = collectUnsupportedSources(sources);
 
   if (batchLogType === 'error') {
     const result = await analyzeMergedErrorFiltersFromBatch(sources, filters);
@@ -543,7 +569,9 @@ async function analyzeLogBatchFilters(input, filters = {}) {
       logType: 'batch',
       mode: 'batch',
       batchLogType,
-      sourceTypes: summarizeSourceTypes(sources)
+      sourceTypes: summarizeSourceTypes(sources),
+      unsupportedSources,
+      warnings: unsupportedWarnings(unsupportedSources)
     };
   }
 
@@ -566,6 +594,8 @@ async function analyzeLogBatchFilters(input, filters = {}) {
     sourceTypes: summarizeSourceTypes(sources),
     results: [],
     filterOptions: buildFilterOptionsFromStats(stats, batchLogType),
+    unsupportedSources,
+    warnings: unsupportedWarnings(unsupportedSources),
     ...finalizeTypeStats(stats, batchLogType, summary)
   };
 }
@@ -575,6 +605,7 @@ async function getLogBatchPage(input, body = {}) {
   const filters = buildBatchFiltersFromBody(body);
   const { page, perPage } = normalizePagination(body);
   const batchLogType = inferBatchLogType(sources);
+  const unsupportedSources = collectUnsupportedSources(sources);
 
   const pageResult = await countAndExtractBatchEntries(sources, filters, page, perPage, {
     // Same contract as the single-file page and /raw-events/multi-error: the
@@ -612,7 +643,9 @@ async function getLogBatchPage(input, body = {}) {
     totalPages: Math.ceil(pageResult.total / perPage),
     events: pageResult.entries,
     levelCounts: pageResult.levelCounts,
-    correlation
+    correlation,
+    unsupportedSources,
+    warnings: unsupportedWarnings(unsupportedSources)
   };
 
   if (stats) {

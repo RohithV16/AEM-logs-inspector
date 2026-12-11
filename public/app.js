@@ -3527,6 +3527,13 @@ async function handleAnalysisComplete(data, context = {}) {
 async function handleBatchAnalysisComplete(data, input) {
   currentAnalysisMode = 'batch';
   currentBatchLogType = data.batchLogType || 'error';
+  /* A member detection could not type contributes no rows and the batch still
+     succeeds for the rest; say which file was left out and why, like the
+     single-file view's `data.warning` toast, instead of showing a short table
+     with no explanation. */
+  if (Array.isArray(data.warnings) && data.warnings.length) {
+    showToast(data.warnings.join(' • '), 'warning');
+  }
   currentLogType = currentBatchLogType === 'mixed' ? 'error' : currentBatchLogType;
   currentAnalysisSummary = data.summary || null;
   setCurrentAnalyzedFilePath('');

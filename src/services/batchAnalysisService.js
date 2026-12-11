@@ -20,9 +20,14 @@ const { categorizeError } = require('../categorizer');
 
 function normalizeBatchTargets(input) {
   if (Array.isArray(input) && input.every(item => item && typeof item === 'object' && item.filePath)) {
+    /* A caller that already ran detectLogSignature (resolveBatchSources does)
+       passes supported/warning along so the batch does not read the file a
+       second time just to learn why a member was unsupported. */
     return input.map(item => ({
       filePath: item.filePath,
-      logType: item.logType || null
+      logType: item.logType || null,
+      supported: item.supported,
+      warning: item.warning
     }));
   }
 
@@ -849,6 +854,16 @@ async function* createNormalizedEventIterator(filePath, logType, options = {}) {
   }
 }
 
+/* Why a batch member could not be analysed. resolveBatchSources() already ran
+   the detector and passes `supported`/`warning`; a direct analyzeBatch() call
+   does not, so detect the signature once here. */
+async function unsupportedSourceReason(target, filePath) {
+  if (target.warning) return target.warning;
+  const signature = await detectLogSignature(filePath);
+  return signature.unsupportedReason
+    || 'Unknown log format: no supported parser matched this file.';
+}
+
 async function createMergedContexts(filePaths, options = {}) {
   const contexts = [];
   const targets = normalizeBatchTargets(filePaths);
@@ -860,6 +875,32 @@ async function createMergedContexts(filePaths, options = {}) {
     if (!detectedType) {
       signature = await detectLogSignature(filePath);
       detectedType = signature.logType;
+    }
+    /* LOG-TYPES.md §4/5: a file whose content does not match a parser, or
+       matches one below DETECTION_MIN_MATCH_RATIO without the file name
+       agreeing, is *unsupported* — /api/analyze refuses it and reports why.
+       The batch had no such branch: it handed the file to the AEM error stream
+       (the fallback in createEntryStream), so a notes.log with 1 error record
+       and 5 prose lines contributed a fabricated event that /api/analyze
+       refuses to report, and the payload answered success:true with no reason
+       at all. Keep the source in the payload (byType/sources, so
+       sum(byType.*.files) still equals totalFiles) but give it no stream; its
+       reason is reported by finalizeBatchPayload(). */
+    const unsupportedReason = detectedType === 'unknown'
+      ? await unsupportedSourceReason(target, filePath)
+      : null;
+    if (unsupportedReason) {
+      const tracker = options.includeTrackers ? createSourceTracker(filePath, 'unknown') : null;
+      contexts.push({
+        filePath,
+        logType: 'unknown',
+        tracker,
+        iterator: null,
+        current: { done: true, value: undefined },
+        supported: false,
+        unsupportedReason
+      });
+      continue;
     }
     /* A file detected as `mixed` holds several formats, and createEntryStream()
        has no mixed branch — it fell through to the AEM error parser, so a batch
@@ -1123,7 +1164,16 @@ async function analyzeMixedFile(filePath, types = [], onProgress) {
 }
 
 function finalizeBatchPayload(contexts, matchedEvents, totalFiles) {
-  const sources = contexts.map(context => createSourceSummary(context.tracker));
+  const sources = contexts.map(context => {
+    const source = createSourceSummary(context.tracker);
+    /* An unsupported member contributes no rows; say why on its source row
+       instead of leaving a silent `eventCount: 0` next to a supported file. */
+    if (context.supported === false) {
+      source.supported = false;
+      source.warning = context.unsupportedReason || '';
+    }
+    return source;
+  });
   const byType = listLogTypes().reduce((acc, logType) => {
     acc[logType] = { files: 0, events: 0 };
     return acc;
@@ -1141,6 +1191,21 @@ function finalizeBatchPayload(contexts, matchedEvents, totalFiles) {
     uniqueErrors: 0,
     uniqueWarnings: 0
   };
+
+  /* Members detection could not type. LOG-TYPES §4/5 makes such a file
+     unsupported, and /api/analyze refuses it with the reason; the batch used to
+     parse it with the AEM error stream and answer success with no reason at
+     all. Report them the way a bundle reports members it could not analyse
+     (summary.failedFiles + warnings), so a partially-bad batch is not a silent
+     one. */
+  const unsupportedSources = contexts
+    .filter(context => context.supported === false)
+    .map(context => ({
+      fileName: path.basename(context.filePath),
+      filePath: context.filePath,
+      reason: context.unsupportedReason || ''
+    }));
+  summary.failedFiles = unsupportedSources.length;
 
   contexts.forEach((context) => {
     const tracker = context.tracker;
@@ -1259,7 +1324,9 @@ function finalizeBatchPayload(contexts, matchedEvents, totalFiles) {
       incidents: correlationData.incidents
     },
     mergedSummary,
-    ...mergedFields
+    ...mergedFields,
+    unsupportedSources,
+    warnings: unsupportedSources.map(source => `${source.fileName}: ${source.reason}`)
   };
 }
 

@@ -50,7 +50,9 @@ function sendBatchAnalyzeResponse(res, result) {
     hosts: result.hosts,
     filterOptions: result.filterOptions,
     logTypes: result.logTypes,
-    sourceFiles: result.sourceFiles
+    sourceFiles: result.sourceFiles,
+    unsupportedSources: result.unsupportedSources || [],
+    warnings: result.warnings || []
   });
 }
 
@@ -85,7 +87,9 @@ function sendBatchFilterResponse(res, result) {
     hosts: result.hosts,
     filterOptions: result.filterOptions,
     logTypes: result.logTypes,
-    sourceFiles: result.sourceFiles
+    sourceFiles: result.sourceFiles,
+    unsupportedSources: result.unsupportedSources || [],
+    warnings: result.warnings || []
   });
 }
 

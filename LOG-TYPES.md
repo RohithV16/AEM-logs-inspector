@@ -337,6 +337,17 @@ and merged hours 00–09 of a request log into one bucket.
   `0 ms`.
 - `summary.byType` covers every file, including a file detection reports as
   `unknown`, so `sum(byType.*.files) === summary.totalFiles`.
+- A batch member that detection calls **unsupported** (§4/5) contributes no
+  rows: the batch used to hand it to the AEM error-stream fallback, so a file
+  with one error record among prose contributed an event that `/api/analyze`
+  refuses to report, and the payload answered `success: true` with no reason.
+  The member stays in `byType`/`sources` (with `supported: false` and the
+  detection `warning`), `summary.failedFiles` counts it, and
+  `/api/analyze/batch`, `/api/filter/batch` and `/api/raw-events/batch` report
+  `unsupportedSources` (`fileName`, `filePath`, `reason`) plus a
+  `warnings` line — the same report a bundle gives for a member it could not
+  analyse. A partially unsupported batch still returns the rows it understood;
+  the dashboard raises the warnings as a toast.
 
 ## 7. Adding a type
 
