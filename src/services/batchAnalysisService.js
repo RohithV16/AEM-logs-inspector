@@ -11,6 +11,7 @@ const {
 const { listLogTypes } = require('../logTypes');
 const { resolveAnalysisTargets } = require('../utils/files');
 const { buildAdvancedMatcher } = require('./searchBuilder');
+const { toNumericBound } = require('../utils/filters');
 const { parseTimestampAsUtc } = require('../utils/dates');
 const { buildCorrelationData, normalizeCorrelationEvent, getTimestampValue, getHourBucket, buildFilterOptionsFromStats } = require('./correlationService');
 const { normalizeMessage } = require('../grouper');
@@ -702,9 +703,7 @@ function buildBatchEventMatcher(filters = {}) {
   const statusRaw = filters.status !== undefined && filters.status !== null && String(filters.status).trim() !== ''
     ? filters.status
     : filters.httpStatus;
-  const status = statusRaw !== undefined && statusRaw !== null && String(statusRaw).trim() !== ''
-    ? Number(statusRaw)
-    : null;
+  const status = toNumericBound(statusRaw);
   const pod = String(filters.pod || '').trim();
   const clientIp = String(filters.clientIp || '').trim();
   const farm = String(filters.farm || '').trim();
@@ -722,12 +721,19 @@ function buildBatchEventMatcher(filters = {}) {
   const country = String(filters.country || filters.clientCountry || '').trim();
   const pop = String(filters.pop || '').trim();
   const host = String(filters.host || '').trim();
-  const minResponseTime = filters.minResponseTime ?? filters.minTime ?? null;
-  const maxResponseTime = filters.maxResponseTime ?? filters.maxTime ?? null;
-  const minTtfb = filters.minTtfb ?? null;
-  const maxTtfb = filters.maxTtfb ?? null;
-  const minTtlb = filters.minTtlb ?? null;
-  const maxTtlb = filters.maxTtlb ?? null;
+  /* Presence, not truthiness, decides a numeric bound, and a blank spelling
+     ("  ") means "no bound" on every other route: utils/filters.isParsableNumber
+     trims (so assertParsableNumericFilters accepts it as "no bound") and the
+     single-file buildRequestFilter/buildCDNFilter read the bound through
+     toNumericBound. This matcher tested `!== ''`, so a spaces-only maxTime
+     reached Number() as 0 and the batch answered only the 0 ms rows while
+     /api/filter answered the whole file — the same request, two verdicts. */
+  const minResponseTime = toNumericBound(filters.minResponseTime ?? filters.minTime);
+  const maxResponseTime = toNumericBound(filters.maxResponseTime ?? filters.maxTime);
+  const minTtfb = toNumericBound(filters.minTtfb);
+  const maxTtfb = toNumericBound(filters.maxTtfb);
+  const minTtlb = toNumericBound(filters.minTtlb);
+  const maxTtlb = toNumericBound(filters.maxTtlb);
 
   return (event) => {
     if (!advancedMatcher(event)) return false;
@@ -794,12 +800,12 @@ function buildBatchEventMatcher(filters = {}) {
     if (country && event.clientCountry !== country) return false;
     if (pop && event.pop !== pop) return false;
     if (host && event.host !== host) return false;
-    if (minResponseTime !== null && minResponseTime !== '' && Number(event.responseTime || 0) < Number(minResponseTime)) return false;
-    if (maxResponseTime !== null && maxResponseTime !== '' && Number(event.responseTime || 0) > Number(maxResponseTime)) return false;
-    if (minTtfb !== null && minTtfb !== '' && Number(event.ttfb || 0) < Number(minTtfb)) return false;
-    if (maxTtfb !== null && maxTtfb !== '' && Number(event.ttfb || 0) > Number(maxTtfb)) return false;
-    if (minTtlb !== null && minTtlb !== '' && Number(event.ttlb || 0) < Number(minTtlb)) return false;
-    if (maxTtlb !== null && maxTtlb !== '' && Number(event.ttlb || 0) > Number(maxTtlb)) return false;
+    if (minResponseTime !== null && Number(event.responseTime || 0) < minResponseTime) return false;
+    if (maxResponseTime !== null && Number(event.responseTime || 0) > maxResponseTime) return false;
+    if (minTtfb !== null && Number(event.ttfb || 0) < minTtfb) return false;
+    if (maxTtfb !== null && Number(event.ttfb || 0) > maxTtfb) return false;
+    if (minTtlb !== null && Number(event.ttlb || 0) < minTtlb) return false;
+    if (maxTtlb !== null && Number(event.ttlb || 0) > maxTtlb) return false;
     if (search && !buildSearchText(event).includes(search)) return false;
     return true;
   };

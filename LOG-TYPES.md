@@ -276,6 +276,17 @@ and merged hours 00–09 of a request log into one bucket.
   tested presence — returned only the 0 ms rows. A 0 ms response or CDN TTFB is
   a real measurement (an instant cache hit), so all routes now agree at zero the
   same way the batch already did for `hourOfDay: 0`.
+- A *blank* numeric predicate is no predicate, in every spelling: absent, empty
+  and spaces-only all mean "no bound" and every route reads them through
+  `toNumericBound`. The batch matcher tested `!== ''`, so a spaces-only
+  `maxTime` reached `Number()` as 0 and the batch answered only the 0 ms rows
+  while `/api/filter` answered the whole file.
+- `level` is normalised the same way on every route: the value is trimmed and
+  uppercased and `ALL` (any case) means no filter. `buildEntryFilter` compared
+  the raw string, so `level: "all"` — the spelling a query string usually
+  carries, and the name its own `levelCounts` bucket uses — selected nothing
+  and the single-file page returned zero rows with `success:true` while the
+  batch answered every row; likewise `level: "error"`.
 - The merged timeline sorts by real instants: zone-less CLF dispatcher stamps
   (`29/Nov/2022:07:35:17`) are read as UTC like zone-less ISO, instead of
   falling to epoch 0 and dragging hours-apart events into one incident.

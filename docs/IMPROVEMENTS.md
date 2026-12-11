@@ -18,6 +18,47 @@ Last updated by the 10-minute sweep; keep the headings stable so appends merge.
 
 ## Semantics that need a decision
 
+### IMP-47 · `httpMethod`/`requestPath` filter the single-file error view and not the batch
+
+`buildEntryFilter` compares `entry.httpMethod` (case-insensitively) and
+`entry.requestPath` (substring, case-insensitively), and both
+`/api/filter`/`/api/raw-events` forward them, but `buildBatchFiltersFromBody()`
+does not carry either key into `filters` and `buildBatchEventMatcher` has no
+branch for them. A batch selection therefore answers every row with
+`success:true` for the same request the single-file view filters.
+
+Evidence: `POST /api/raw-events {filePath: tests/fixtures/author_aemerror.log,
+httpMethod: "GET"}` → `total 0` (no row carries the field) while
+`POST /api/raw-events/batch {input: [author_aemerror.log, aemerror_iso_offset.log],
+httpMethod: "GET"}` → `total 5`, the whole batch. `grep -n "httpMethod"
+src/services/errorLogService.js` shows the single-file predicate
+(`tests/unit/errorLogService.test.js:137` pins it).
+
+Deferred: neither key is in the batch vocabulary LOG-TYPES §6 lists, and the
+filterOptions payload never advertises an HTTP-method chip for error rows, so
+whether a batch should grow the predicates (it would have to carry `httpMethod`
+on the correlation event first) or the routes should reject the keys is a
+contract decision.
+
+### IMP-46 · `/api/analyze/batch` accepts the whole filter vocabulary and applies only `advancedRules`
+
+`analyzeBatch()` builds its matcher with `buildBatchEventMatcher({ advancedRules:
+filters.advancedRules || [] })`, so every other key the route reads out of
+`body.filters` — `level`, `logger`, `search`, the numeric and date bounds — is
+accepted and ignored: the summary describes all rows while `success` is true.
+The dashboard only sends `advancedRules` here, so nothing on screen is wrong, but
+the route's contract is wider than its behaviour.
+
+Evidence: `POST /api/analyze/batch {input: [author_aemerror.log,
+aemerror_iso_offset.log], filters: {level: "ERROR"}}` → `summary.totalEvents 5`
+(same as no filters), while `POST /api/filter/batch` with the same input and
+filter → `totalEvents 3`.
+
+Deferred: deciding whether `/api/analyze/batch` becomes a third filtered view or
+rejects the keys it does not apply is a contract decision, and the unfiltered
+reference payload (IMP-43, IMP-27) is currently defined by exactly this
+behaviour.
+
 ### IMP-42 · A dispatcher batch summary publishes none of the dispatcher aggregates
 
 `/api/analyze/batch` of a dispatcher log answers `totalRequests`, `totalErrors`,
@@ -467,27 +508,6 @@ Evidence: `sed -n '570,600p' src/services/errorLogService.js` lists the exports 
 → the dead import plus the `…Svc` uses. Why not fixed yet: removing an unused
 import is a cleanup with no behavioural difference, and the sweep only lands
 defects.
-
-### IMP-44 · The numeric-bound presence rule is hand-rolled in the batch matcher
-
-The single-file request/CDN filters now read a numeric bound once, through
-`utils/filters.toNumericBound` (blank/absent → no bound, `0` → a real bound,
-NaN → no bound because the route validator rejected it). `buildBatchEventMatcher`
-still spells the same rule out inline for eight keys: `minResponseTime !== null
-&& minResponseTime !== '' && Number(event.responseTime || 0) < Number(minResponseTime)`
-and the same shape for `maxResponseTime`, `minTtfb`, `maxTtfb`, `minTtlb` and
-`maxTtlb`. A caller that reaches `analyzeBatch`/`collectBatchAnalysisEvents`
-without going through a route (the CLI, a future queue consumer) gets no
-`assertParsableNumericFilters()` run, so `minTime: "fast"` becomes NaN and the
-comparison is silently skipped — the very verdict the routes now refuse to give.
-
-Evidence: `grep -n "minResponseTime !== null" src/services/batchAnalysisService.js`
-→ four copies of the inline rule; `src/utils/filters.js` has the helper and both
-single-file services import it. Why not fixed yet: the batch matcher is also the
-library entry point, so switching it to `toNumericBound` means the matcher
-silently *drops* an unreadable bound instead of answering zero rows — that is a
-contract decision (throw, or drop) that belongs with the validator, not with a
-sweep.
 
 ### IMP-43 · The filtered batch summary publishes HTTP latency keys for a batch that has no HTTP rows
 

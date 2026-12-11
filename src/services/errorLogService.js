@@ -323,6 +323,15 @@ async function analyzeAllInOnePass(filePath, onProgress, options = {}) {
  */
 function buildEntryFilter(filters = {}) {
   const { level, search, from, to, logger, thread, pod, package: pkg, exception, category, httpMethod, requestPath } = filters;
+  /* The batch matcher normalises the level (`String(filters.level).trim().toUpperCase()`,
+     with `ALL` meaning no filter), but this predicate compared the raw value:
+     `level: "error"` or the `ALL` bucket its own `levelCounts` advertises in the
+     spelling a query string usually carries ("all") selected nothing and the
+     whole file came back empty with success:true, while the batch answered the
+     ERROR rows for the same filter. Log levels are an enumerated vocabulary. */
+  const targetLevel = level === undefined || level === null || String(level).trim() === ''
+    ? null
+    : String(level).trim().toUpperCase();
   const packages = Array.isArray(pkg) ? pkg : (pkg ? [pkg] : []);
   let searchRegex = null;
 
@@ -376,8 +385,8 @@ function buildEntryFilter(filters = {}) {
      Uses early returns for efficiency - fails fast on first non-match. */
   return (entry) => {
     if (process.env.DEBUG_FILTERS) console.log('Filtering Error Entry:', entry.timestamp, 'Filters:', JSON.stringify(filters));
-    if (level && level !== 'ALL' && entry.level !== level) {
-      if (process.env.DEBUG_FILTERS) console.log('Mismatch: level', entry.level, '!==', level);
+    if (targetLevel && targetLevel !== 'ALL' && String(entry.level || '').toUpperCase() !== targetLevel) {
+      if (process.env.DEBUG_FILTERS) console.log('Mismatch: level', entry.level, '!==', targetLevel);
       return false;
     }
     if (searchRegex) {
