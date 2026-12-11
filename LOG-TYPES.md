@@ -218,7 +218,11 @@ per-type buckets:
 
 The filtered batch summary (`/api/filter/batch`, `/api/raw-events/batch`) builds
 `filterOptions` from the same buckets, so a dispatcher or httpderror batch
-offers the farms/modules/errorCodes it counted instead of an empty list.
+offers the farms/modules/errorCodes it counted instead of an empty list. It
+counts the same rows the analysis counts: a dispatcher record that carries a
+request line contributes one `totalRequests` and one `requests` in its hourly
+bucket, while an ALLOW/BLOCK admission row contributes neither — the rule
+`analyzeDispatcherLog()` and the batch tracker already used.
 
 `summary.byType` has a bucket for every definition in the registry, so
 `byType.dispatcher.events` is no longer `undefined`. Correlation events carry

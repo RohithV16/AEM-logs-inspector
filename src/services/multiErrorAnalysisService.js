@@ -190,6 +190,12 @@ function collectTypeStats(stats, event) {
     const level = String(event.level || '').toUpperCase();
     if (['ERROR', 'CRIT', 'ALERT', 'EMERG'].includes(level)) stats.totalErrors++;
     else if (level === 'WARN') stats.totalWarnings++;
+    /* A dispatcher record that carries a request line is a request in
+       analyzeDispatcherLog() and in the batch tracker — the admission
+       ALLOW/BLOCK rows are not. Collecting only levels/farms here made
+       /api/filter/batch and /api/raw-events/batch answer totalRequests 0 for a
+       batch of the same rows /api/analyze/batch counts. */
+    if (event.method && event.url) stats.totalRequests++;
     /* LOG-TYPES.md §6 publishes these per-type buckets and the batch matcher
        reads farm/filterAction, but the filtered summary only counted levels:
        /api/filter/batch returned farms/filterActions/renderers/cacheStatuses/
@@ -227,6 +233,14 @@ function collectTypeStats(stats, event) {
       bucket.cacheHits++;
     }
     return;
+  }
+
+  /* The dispatcher timeline counts request lines too (analyzeDispatcherLog and
+     the batch trackers both do). Without this the same hour answered
+     requests: 0 here and requests: 1 in the analysis. Status is not an error
+     signal for a dispatcher row — severity is. */
+  if (event.logType === 'dispatcher' && event.method && event.url) {
+    bucket.requests++;
   }
 
   const severity = String(event.severity || event.level || '').toUpperCase();
