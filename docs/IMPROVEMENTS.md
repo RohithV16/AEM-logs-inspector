@@ -18,6 +18,26 @@ Last updated by the 10-minute sweep; keep the headings stable so appends merge.
 
 ## Semantics that need a decision
 
+### IMP-48 · A batch of one supported format plus an unsupported member is labelled `mixed`
+
+Now that an unsupported member contributes no rows (sweep #69), the batch log
+type still counts it as a *source type*: `inferBatchLogType()` and the
+`contexts` scan in `finalizeBatchPayload()` both read it, so a batch of one
+access log and one unsupported `notes.log` answers `batchLogType: 'mixed'`,
+publishes the mixed `filterOptions` shape and opens the dashboard's mixed panel,
+while every analysed row is access.
+
+Evidence: `analyzeLogBatch([author_aemaccess.log, plain_text.log])` →
+`batchLogType: 'mixed'`, `summary.byType.unknown {files: 1, events: 0}`,
+`summary.totalEvents` = the access rows only.
+
+Deferred: `batchLogType` is computed in two places (`inferBatchLogType()` from
+the sources for the filter/page routes, the context scan for `/api/analyze/
+batch`), so excluding `unknown` has to change both together or the two routes
+publish different `filterOptions` for the same batch. Whether a label describes
+"formats present on disk" or "formats that contributed rows" is a contract
+decision, and the dashboard keys its whole panel off the label.
+
 ### IMP-47 · `httpMethod`/`requestPath` filter the single-file error view and not the batch
 
 `buildEntryFilter` compares `entry.httpMethod` (case-insensitively) and
@@ -491,6 +511,28 @@ behaviour (clamp to 1, or reject with usage) is a product decision.
 
 ## Duplication and architecture
 
+### IMP-49 · `/api/filter/batch` never publishes `correlation`, `/api/raw-events/batch` does
+
+Both routes describe the same filtered batch and both forward `correlation`
+through their response builders (`sendBatchFilterResponse`, `result.correlation`
+passed straight to `res.json`), but only `getLogBatchPage()` computes it.
+`analyzeLogBatchFilters()` returns no `correlation` key at all, so the filter
+route answers `"correlation": null` for a mixed batch whose incidents the raw
+events page reports.
+
+Evidence: batch of `author_aemerror.log` + `dispatcher_aemdispatcher.log` +
+`author_aemaccess.log`: `analyzeLogBatchFilters(input, {})` has no `correlation`
+key (`'correlation' in result === false`), while `getLogBatchPage(input, {})`
+returns `correlation.summary {totalEvents: 8, totalSources: 3, maxSeverity:
+"ERROR"}` and 3 incidents for the same input and filters.
+
+Deferred: the filter route's payload is assembled key by key in a second
+response builder, and adding correlation means deciding whether the filtered
+summary (rows after the filter) or the analysis (all rows) is the correlation
+universe — `/api/raw-events/batch` correlates the filtered rows, so the decision
+also settles whether the two routes' `totalEvents` and `correlation.summary`
+must always agree.
+
 ### IMP-45 · `/api/filter` imports two filter builders that `errorLogService` does not export
 
 `src/routes/filter.js` destructures `buildRequestFilter` and `buildCDNFilter` from
@@ -667,6 +709,29 @@ but unused in `src/`/`public/`, so it cannot mislead today; delete it or fix it
 when something starts calling it.
 
 ## Performance
+
+### IMP-50 · A batch page opens every source three times, and the multi-error page four
+
+`getLogBatchPage()` runs `resolveBatchSources()` (one detection read per file),
+then `countAndExtractBatchEntries()` (a full pass to page the rows), then
+`collectBatchEvents()` (a second full pass to rebuild stats and correlation).
+`/api/raw-events/multi-error` reaches the same shape through two services that
+each re-detect and re-read: `countAndExtractMultiErrorEntries()` for the page and
+`analyzeMergedErrorFilters()` for the level-agnostic counts.
+
+Evidence: with `fs.createReadStream` counted, `getLogBatchPage()` over
+`author_aemerror.log` + `dispatcher_aemdispatcher.log` + `author_aemaccess.log`
+opens **9** read streams for 3 files (detect + page + collect); the same request
+against `/api/raw-events/multi-error` (2 error files) opens **8** — 4 per file,
+because `countAndExtractMultiErrorEntries()` and `analyzeMergedErrorFilters()`
+each re-detect and re-read. `analyzeLogBatchFilters()` over the same 3 files
+opens 6 (detect + collect).
+
+Deferred: fixing it means one merged pass that pages, aggregates and correlates
+at once, which is a restructure of the shared batch pipeline (and it would have
+to keep the page's `total` exact under the same filter matcher). The files are
+usually a few MB, so the multiplier has not been treated as a defect; the mixed
+per-format read (IMP-40) is the worse case.
 
 ### IMP-40 · A mixed-format file is read once per format
 
