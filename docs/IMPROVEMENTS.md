@@ -450,6 +450,28 @@ behaviour (clamp to 1, or reject with usage) is a product decision.
 
 ## Duplication and architecture
 
+### IMP-43 · The filtered batch summary publishes HTTP latency keys for a batch that has no HTTP rows
+
+`finalizeTypeStats()` wraps the `mixed` branch's summary in `httpSummary()` without
+asking whether any request/access record exists, so `/api/filter/batch` and
+`/api/raw-events/batch` answer `avgResponseTime: null`, `p50/p95/p99ResponseTime:
+null`, `slowRequests: 0` and `totalBytes: 0` for a batch of error + dispatcher
+rows, while `/api/analyze/batch` of the same two files answers a summary without
+those keys at all. The values are honest (no row carries a timing column), but
+the two routes describe the same rows with different key sets, which is the shape
+the dashboard has to special-case (IMP-24, IMP-25, IMP-35).
+
+Evidence: `analyzeBatch(['tests/fixtures/dispatcher_aemdispatcher.log',
+'tests/fixtures/dispatcher_httpderror.log'])` → `summary {totalFiles:2,
+totalEvents:6,totalErrors:2,totalWarnings:0,totalRequests:1}`;
+`analyzeLogBatchFilters([same])` → the same counts plus `avgResponseTime:null,
+p50ResponseTime:null,p95ResponseTime:null,p99ResponseTime:null,slowRequests:0,
+totalBytes:0`.
+
+Deferred: the union of optional summary keys shared by every batch type is the
+decision IMP-42 already waits on; adding or removing keys here while that is open
+would move the divergence rather than close it.
+
 ### IMP-35 · Two httpderror summaries answer with different keys and level predicates
 
 `httpdErrorLogService.analyzeHttpdErrorLogFromStream` publishes
