@@ -250,7 +250,10 @@ and merged hours 00–09 of a request log into one bucket.
   `country`, `pop`, `host`, `requestId`, `userAgent` and `contentType`;
   `buildCDNFilter` used to accept `search` and ignore it, so a CDN search
   returned the whole file with `success:true` while the batch filtered the same
-  rows.
+  rows. `/api/raw-events` applies the four CDN timing bounds
+  (`minTtfb`/`maxTtfb`, `minTtlb`/`maxTtlb`); it copied only the TTFB pair, so a
+  TTLB bound filtered the `/api/filter` summary and returned every row from the
+  table.
 - The batch page reports `levelCounts` for the level-agnostic filter set, like
   the single-file page and `/api/raw-events/multi-error`: the level tabs stay a
   partition of every matching row while the table pages only the selected

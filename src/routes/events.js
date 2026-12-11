@@ -58,6 +58,7 @@ function createEventsRouter() {
             method, status, httpStatus,
             minResponseTime, maxResponseTime, minTime, maxTime, pod,
             cache, cacheStatus, clientCountry, country, pop, host, minTtfb, maxTtfb,
+            minTtlb, maxTtlb,
             filterAction, farm,
             module, errorCode, code, clientIp, ip } = req.body;
 
@@ -193,7 +194,11 @@ function createEventsRouter() {
              alternate spelling was silently dropped here. */
           cache: cache || cacheStatus,
           country: clientCountry || country,
-          pop, host, minTtfb, maxTtfb
+          pop, host, minTtfb, maxTtfb,
+          /* buildCDNFilter reads both TTLB bounds and /api/filter applies
+             them, but this branch copied only the two TTFB bounds, so a TTLB
+             bound filtered the summary and returned every row here. */
+          minTtlb, maxTtlb
         };
         const { total, entries: events } = stream
           ? await countAndExtractCDNEntriesFromStream(stream, cdnFilters, safePage, safePerPage)
