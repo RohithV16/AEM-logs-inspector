@@ -165,12 +165,28 @@ improvement is to stop parsing keys at all: return `firstTimestamp`/`lastTimesta
 percentiles; `routes/filter.js` now carries a third inline copy. Extract one
 helper (`utils/stats.js`) so the definition cannot drift again.
 
-### IMP-11 · Three filter-alias normalisers
+### IMP-11 · Four filter-alias normalisers
 
 `routes/filter.js`, `routes/events.js` and `multiErrorAnalysisService` each map
 `status/httpStatus`, `minTime/minResponseTime`, `cache/cacheStatus`,
 `country/clientCountry` … themselves. The sweeps fixed the same alias drift three
 times, one endpoint at a time. One shared normaliser would prevent the fourth.
+
+The fourth is `buildBatchFiltersFromBody()` (sweep #50): it is a hand-maintained
+allowlist of top-level body keys, so a filter the matcher and the chips already
+support disappears unless somebody remembers to add it to the destructure.
+Every batch-route fix so far has been that same edit — `minTime`/`maxTime`,
+then `cacheStatus`, then `farm`/`filterAction`/`clientIp`:
+
+Evidence: `POST /api/filter/batch {input: dispatcher_aemdispatcher.log +
+dispatcher_cm_cd.log, farm:"publishfarm"}` → `summary.totalEvents` 9 (all rows)
+while `filters:{farm}` → 6; same for `clientIp` on `/api/raw-events/batch` (5 vs
+1) and for the CSV export (9 rows vs 6).
+
+Known keys still outside the allowlist: `module`/`errorCode` (the matcher has no
+branch yet — IMP-06) and the `ip` alias of `clientIp` that `/api/raw-events`
+accepts. Normalising the body once, or deriving the key set from the matcher,
+would stop the fifth instance.
 
 ### IMP-12 · Aggregates are keyed globally, not per log type
 
@@ -219,6 +235,23 @@ The endpoint validates nothing from the request and always answers success; no
 dashboard caller. Either implement it against the posted path or remove it.
 
 ## Tests and observability
+
+### IMP-23 · `/analyze/multi-error` and `/filter/multi-error` have no unit coverage
+
+`routes/multiError.js` is 73 % statements / **28.57 % branches**; the bodies of
+`/api/analyze/multi-error` (145-156) and `/api/filter/multi-error` (158-178) are
+never executed by the unit suite, and they are the only handlers that call
+`analyzeMultiError` / `analyzeMergedErrorFilters` at all. They shape their
+response through the same `sendBatchAnalyzeResponse`/`sendBatchFilterResponse`
+helpers as the covered batch routes, so an API-shape change (the 4202dc5 class of
+breakage) reaches the dashboard before any Node test notices.
+
+Evidence: `npx jest --coverage` → `src/routes/multiError.js | 73.13 | 28.57 |
+80 | 73.13 | 100,104-105,116,132,147,151-152,159-176,185`; the only unit files
+that mount the router post to `/api/raw-events/batch` and `/api/raw-events/multi-error`.
+
+Deferred: this is an uncovered surface, not a wrong verdict — add route-level
+tests (or extract the multi-error handlers) the next time their payload changes.
 
 ### IMP-18 · `public/app.js` has no unit-level coverage
 
