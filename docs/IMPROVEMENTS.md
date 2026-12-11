@@ -53,7 +53,11 @@ files alone publish `levels:["ERROR","INFO"]`.
 
 Deferred: needs a client-shape decision — the two dialects spell levels
 differently (dispatcher `ERROR`/`INFO`, Apache `error`/`notice`), so a mixed
-panel needs either per-tab selects or one normalised vocabulary.
+panel needs either per-tab selects or one normalised vocabulary. The same tab
+gap hides the other published buckets: the mixed panel (`#mixedFilters`) has
+only Error/Request/CDN sections, so `filterOptions.dispatcher` and
+`.httpderror` chips have no control at all — the buckets are computed and
+served, the panel just cannot show them.
 
 ### IMP-21 · `/api/analyze/batch` accepts `filters` but the matcher only reads `advancedRules`
 
@@ -238,6 +242,12 @@ from the matcher, would stop the fifth instance.
 `buildFilterOptionsFromStats` cannot tell which bucket belongs to which type
 (root cause of IMP-06/IMP-07). Keying the buckets by `event.logType` first and
 merging per section afterwards fixes both and makes `byType` self-consistent.
+
+Evidence (sweep #53): a mixed batch of dispatcher + httpderror + access + cdn
+publishes `filterOptions.access.clientIps` **and**
+`filterOptions.httpderror.clientIps` as `["10.0.0.7","10.0.0.9"]` — the first IP
+only exists in the access log, the second only in the httpderror log; selecting
+`clientIp: "10.0.0.9"` under the access tab returns the httpderror row.
 
 ### IMP-13 · `analyzeRequestLog`'s work is repeated per view
 
