@@ -450,6 +450,45 @@ behaviour (clamp to 1, or reject with usage) is a product decision.
 
 ## Duplication and architecture
 
+### IMP-45 · `/api/filter` imports two filter builders that `errorLogService` does not export
+
+`src/routes/filter.js` destructures `buildRequestFilter` and `buildCDNFilter` from
+`../services/errorLogService`, but that module exports `buildEntryFilter` only —
+the request and CDN builders live in `requestLogService`/`cdnLogService` and are
+imported separately as `buildRequestFilterSvc`/`buildCDNFilterSvc`. The two
+destructured names are therefore `undefined` and unused, so nothing fails today,
+but the import line advertises a builder that does not exist there: a caller
+reaching for the first name after reading that import gets
+`buildRequestFilter is not a function`.
+
+Evidence: `sed -n '570,600p' src/services/errorLogService.js` lists the exports —
+`buildEntryFilter`, `countMatchingEntries`, …, no request/CDN builder;
+`grep -n "buildRequestFilter\|buildCDNFilter" src/routes/filter.js`
+→ the dead import plus the `…Svc` uses. Why not fixed yet: removing an unused
+import is a cleanup with no behavioural difference, and the sweep only lands
+defects.
+
+### IMP-44 · The numeric-bound presence rule is hand-rolled in the batch matcher
+
+The single-file request/CDN filters now read a numeric bound once, through
+`utils/filters.toNumericBound` (blank/absent → no bound, `0` → a real bound,
+NaN → no bound because the route validator rejected it). `buildBatchEventMatcher`
+still spells the same rule out inline for eight keys: `minResponseTime !== null
+&& minResponseTime !== '' && Number(event.responseTime || 0) < Number(minResponseTime)`
+and the same shape for `maxResponseTime`, `minTtfb`, `maxTtfb`, `minTtlb` and
+`maxTtlb`. A caller that reaches `analyzeBatch`/`collectBatchAnalysisEvents`
+without going through a route (the CLI, a future queue consumer) gets no
+`assertParsableNumericFilters()` run, so `minTime: "fast"` becomes NaN and the
+comparison is silently skipped — the very verdict the routes now refuse to give.
+
+Evidence: `grep -n "minResponseTime !== null" src/services/batchAnalysisService.js`
+→ four copies of the inline rule; `src/utils/filters.js` has the helper and both
+single-file services import it. Why not fixed yet: the batch matcher is also the
+library entry point, so switching it to `toNumericBound` means the matcher
+silently *drops* an unreadable bound instead of answering zero rows — that is a
+contract decision (throw, or drop) that belongs with the validator, not with a
+sweep.
+
 ### IMP-43 · The filtered batch summary publishes HTTP latency keys for a batch that has no HTTP rows
 
 `finalizeTypeStats()` wraps the `mixed` branch's summary in `httpSummary()` without

@@ -269,6 +269,13 @@ and merged hours 00–09 of a request log into one bucket.
   the resulting NaN against every row and answered zero rows. Every route now
   fails the request with `Invalid status code` / `Invalid minimum response
   time` … instead of answering a verdict it did not compute.
+- A numeric predicate that *does* read is applied even when it is `0`: presence
+  decides, not truthiness (`utils/filters.toNumericBound`). The single-file
+  filters guarded the bound with `if (targetMaxTime && …)`, so `maxTime: 0`
+  returned the 1200 ms row with `success:true` while the batch matcher — which
+  tested presence — returned only the 0 ms rows. A 0 ms response or CDN TTFB is
+  a real measurement (an instant cache hit), so all routes now agree at zero the
+  same way the batch already did for `hourOfDay: 0`.
 - The merged timeline sorts by real instants: zone-less CLF dispatcher stamps
   (`29/Nov/2022:07:35:17`) are read as UTC like zone-less ISO, instead of
   falling to epoch 0 and dragging hours-apart events into one incident.

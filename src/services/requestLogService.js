@@ -5,6 +5,7 @@ const { createRequestLogStream } = require('../parser');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
 const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
+const { toNumericBound } = require('../utils/filters');
 const { getHourBucket } = require('./correlationService');
 
 /* === Core Analysis === */
@@ -201,9 +202,12 @@ async function analyzeRequestLog(filePath, onProgress, options = {}) {
  */
 function buildRequestFilter(filters = {}) {
   const { method, status, pod, minTime, maxTime, search, clientIp } = filters;
-  const targetStatus = status ? Number(status) : null;
-  const targetMinTime = minTime ? Number(minTime) : null;
-  const targetMaxTime = maxTime ? Number(maxTime) : null;
+  /* A supplied bound of 0 is a bound: `if (targetMaxTime && …)` read it as
+     "no filter", so `maxTime: 0` answered the whole file while the batch
+     matcher answered only the 0 ms rows (see utils/filters.toNumericBound). */
+  const targetStatus = toNumericBound(status);
+  const targetMinTime = toNumericBound(minTime);
+  const targetMaxTime = toNumericBound(maxTime);
   /* Trim and lowercase once: the term used to be compared with `entry.url`
      only, so a search for a pod, a client IP, a method or a status the row
      renders (and the batch matcher searches through buildSearchText) returned
@@ -243,7 +247,7 @@ function buildRequestFilter(filters = {}) {
       if (process.env.DEBUG_FILTERS) console.log('Mismatch: method', entry.method, '!==', method);
       return false;
     }
-    if (targetStatus && entry.status !== targetStatus) {
+    if (targetStatus !== null && entry.status !== targetStatus) {
       if (process.env.DEBUG_FILTERS) console.log('Mismatch: status', entry.status, '!==', targetStatus);
       return false;
     }
@@ -254,11 +258,11 @@ function buildRequestFilter(filters = {}) {
     if (clientIp && entry.clientIp !== clientIp) {
       return false;
     }
-    if (targetMinTime && Number(entry.responseTime || 0) < targetMinTime) {
+    if (targetMinTime !== null && Number(entry.responseTime || 0) < targetMinTime) {
       if (process.env.DEBUG_FILTERS) console.log('Mismatch: minTime', entry.responseTime, '<', targetMinTime);
       return false;
     }
-    if (targetMaxTime && Number(entry.responseTime || 0) > targetMaxTime) {
+    if (targetMaxTime !== null && Number(entry.responseTime || 0) > targetMaxTime) {
       if (process.env.DEBUG_FILTERS) console.log('Mismatch: maxTime', entry.responseTime, '>', targetMaxTime);
       return false;
     }

@@ -5,6 +5,7 @@ const { createCDNLogStream } = require('../parser');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
 const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
+const { toNumericBound } = require('../utils/filters');
 const { getHourBucket } = require('./correlationService');
 
 /* === Core Analysis === */
@@ -203,11 +204,11 @@ async function analyzeCDNLog(filePath, onProgress, options = {}) {
  */
 function buildCDNFilter(filters = {}) {
   const { method, status, cache, country, pop, host, minTtfb, maxTtfb, minTtlb, maxTtlb, from, to, search } = filters;
-  const targetStatus = status ? Number(status) : null;
-  const targetMinTtfb = minTtfb ? Number(minTtfb) : null;
-  const targetMaxTtfb = maxTtfb ? Number(maxTtfb) : null;
-  const targetMinTtlb = minTtlb ? Number(minTtlb) : null;
-  const targetMaxTtlb = maxTtlb ? Number(maxTtlb) : null;
+  const targetStatus = toNumericBound(status);
+  const targetMinTtfb = toNumericBound(minTtfb);
+  const targetMaxTtfb = toNumericBound(maxTtfb);
+  const targetMinTtlb = toNumericBound(minTtlb);
+  const targetMaxTtlb = toNumericBound(maxTtlb);
   const searchTerm = search === undefined || search === null ? '' : String(search).trim().toLowerCase();
 
   /* Pre-normalize date filters to ensure consistent UTC-based comparison.
@@ -224,15 +225,15 @@ function buildCDNFilter(filters = {}) {
   return (entry) => {
     if (process.env.DEBUG_FILTERS) console.log('Filtering CDN Entry:', entry.timestamp, 'Filters:', JSON.stringify(filters));
     if (method && entry.method !== method) return false;
-    if (targetStatus && entry.status !== targetStatus) return false;
+    if (targetStatus !== null && entry.status !== targetStatus) return false;
     if (cache && entry.cache !== cache) return false;
     if (country && entry.clientCountry !== country) return false;
     if (pop && entry.pop !== pop) return false;
     if (host && entry.host !== host) return false;
-    if (targetMinTtfb && (entry.ttfb || 0) < targetMinTtfb) return false;
-    if (targetMaxTtfb && (entry.ttfb || 0) > targetMaxTtfb) return false;
-    if (targetMinTtlb && (entry.ttlb || 0) < targetMinTtlb) return false;
-    if (targetMaxTtlb && (entry.ttlb || 0) > targetMaxTtlb) return false;
+    if (targetMinTtfb !== null && (entry.ttfb || 0) < targetMinTtfb) return false;
+    if (targetMaxTtfb !== null && (entry.ttfb || 0) > targetMaxTtfb) return false;
+    if (targetMinTtlb !== null && (entry.ttlb || 0) < targetMinTtlb) return false;
+    if (targetMaxTtlb !== null && (entry.ttlb || 0) > targetMaxTtlb) return false;
 
     /* `search` was accepted by /api/raw-events and /api/filter and then
        ignored here, so a CDN search returned the whole file with success:true

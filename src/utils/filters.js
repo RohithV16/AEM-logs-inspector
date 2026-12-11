@@ -61,7 +61,23 @@ function assertParsableNumericFilters(filters) {
   }
 }
 
+/**
+ * Read a numeric filter as a bound. Only an absent/blank value means "no
+ * bound": 0 is a real latency (a cache hit can be instantaneous), so the
+ * filter used to drop `maxTime: 0` and answer the whole file while the batch
+ * matcher — which tests presence — answered only the 0 ms rows.
+ * @param {*} value
+ * @returns {number|null}
+ */
+function toNumericBound(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 module.exports = {
   assertParsableNumericFilters,
-  isParsableNumber
+  isParsableNumber,
+  toNumericBound
 };
