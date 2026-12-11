@@ -65,6 +65,37 @@ describe('Cloud Manager bundle analysis', () => {
     });
   });
 
+  test('a mixed-format member counts its records instead of reporting zero rows', async () => {
+    /* A member whose payload is the mixed shape has no `results` array and no
+       single-type summary key, so countPayloadRows() fell through to `results`
+       and returned 0. The bundle then said "detected, but no line produced an
+       analysable row" while summary.totalEvents counted the file's six records. */
+    const { execFileSync } = require('child_process');
+    let hasZip = true;
+    try {
+      execFileSync('which', ['zip'], { stdio: 'ignore' });
+    } catch (error) {
+      hasZip = false;
+    }
+    if (!hasZip) return;
+
+    const zipPath = path.join(tempDir, 'mixed.zip');
+    const staging = path.join(tempDir, 'mixed-staging');
+    fs.mkdirSync(staging, { recursive: true });
+    fs.copyFileSync(path.join(FIXTURES, 'mixed_formats.log'), path.join(staging, 'mixed_formats.log'));
+    execFileSync('zip', ['-q', zipPath, 'mixed_formats.log'], { cwd: staging });
+
+    const { payload } = await analyzeResolvedLogFile(zipPath);
+    const member = payload.files[0];
+
+    expect(member.logType).toBe('mixed');
+    expect(member.summary.totalEvents).toBe(6);
+    expect(member.rows).toBe(6);
+    expect(payload.summary.byType.mixed.rows).toBe(6);
+    expect(payload.emptyResult).toBe(false);
+    expect(payload.warnings.join(' ')).not.toMatch(/no line produced an analysable row/i);
+  });
+
   test('a bundle of unparsable logs says so instead of reporting success silently', async () => {
     const { execFileSync } = require('child_process');
     let hasZip = true;

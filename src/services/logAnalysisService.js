@@ -326,6 +326,10 @@ function countPayloadRows(logType, payload = {}) {
   }
   if (logType === 'dispatcher') return Number(summary.totalEvents || 0);
   if (logType === 'httpderror') return Number(summary.totalEntries || 0);
+  /* A mixed-format file is counted per record: the design holds no `results`
+     array, so the fall-through returned 0 and a bundle reported the member as
+     "detected, no rows" while summary.totalEvents counted its records. */
+  if (logType === 'mixed') return Number(summary.totalEvents || 0);
   return Array.isArray(payload.results) ? payload.results.length : 0;
 }
 
