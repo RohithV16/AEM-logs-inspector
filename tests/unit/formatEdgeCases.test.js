@@ -236,6 +236,23 @@ describe('log-format edge cases', () => {
       expect(payload.correlation.summary.totalEvents).toBe(6);
     });
 
+    test('a legacy Apache error record is not also counted as a dispatcher event', async () => {
+      /* `[Wed …] [error] [client …]` satisfies the dispatcher shape as well: the
+         level is `[A-Za-z]+` and the third bracket is free text. Detection scores
+         it as httpderror (case-sensitive, first match wins), but the dispatcher
+         stream used to parse it again, so a two-record file reported three
+         events and two errors. */
+      const { payload } = await analyzeResolvedLogFile(
+        path.join(__dirname, '..', 'fixtures', 'mixed_apache_error_and_dispatcher.log')
+      );
+
+      expect(payload.mixedFile).toBe(true);
+      expect(payload.summary.totalEvents).toBe(2);
+      expect(payload.summary.byType.httpderror.events).toBe(1);
+      expect(payload.summary.byType.dispatcher.events).toBe(1);
+      expect(payload.summary.totalErrors).toBe(1);
+    });
+
     test('a lone foreign record among many does not raise the mixing warning', async () => {
       const many = Array.from({ length: 20 }, (_, i) => `29/Mar/2026:00:${String(i).padStart(2, '0')}:00 +0000 [${i}] -> GET /content/${i}.html HTTP/1.1`);
       const file = write('mostly_request.log', [...many, ERROR]);

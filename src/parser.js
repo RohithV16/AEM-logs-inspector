@@ -1163,6 +1163,15 @@ function parseDispatcherLine(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed) return null;
 
+  /* An Apache 2.2 error record (`[Wed Oct 11 14:32:52 2000] [error] [client …]`)
+     satisfies the dispatcher shape too: `[A-Za-z]+` accepts the bare lowercase
+     severity token and the third bracket is free text. Detection scores it as
+     httpderror (case-sensitive level, first match wins), so a per-record analysis
+     that ran both streams counted it twice — a two-record file reported three
+     events and two errors. Refuse the httpderror shape here so the parser and the
+     detector agree on who owns the line. */
+  if (HTTPD_ERROR_LEGACY_PATTERN.test(trimmed)) return null;
+
   const match = trimmed.match(DISPATCHER_LINE_PATTERN);
   if (!match) return null;
 

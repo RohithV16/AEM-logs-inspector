@@ -138,8 +138,12 @@ record is counted by the parser that understands it. The payload carries
 `sources` entry per format, and the CLI prints a "Mixed File Summary". The floor
 is 10 % of the sampled lines — one stray foreign record in a long file stays a
 single-type analysis with no warning. Before this, the minority rows were
-dropped (and, for a while, dropped silently).
-`tests/fixtures/mixed_formats.log` is the reference corpus for this.
+dropped (and, for a while, dropped silently). Inside a bundle a mixed member
+counts its records as rows, the same way a dispatcher file counts its events.
+`tests/fixtures/mixed_formats.log` is the reference corpus for this; where two
+shapes overlap, the record belongs to exactly one parser — an Apache 2.2 error
+record (`[Wed Oct 11 …] [error] [client …]`) is httpderror, never a dispatcher
+event, which is the same precedence the detector uses.
 
 Record shapes that are **rejected on purpose** (each fails with
 `Unknown log format` and a reason, never a half-parsed file): unpadded
