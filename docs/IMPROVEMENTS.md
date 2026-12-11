@@ -18,6 +18,62 @@ Last updated by the 10-minute sweep; keep the headings stable so appends merge.
 
 ## Semantics that need a decision
 
+### IMP-26 · `search` is a regex on the single-file routes and a literal substring on every batch route
+
+The single-file error, dispatcher and httpderror filters compile `search` with
+`new RegExp(value, 'i')` (and reject it when it does not compile), while
+`buildBatchEventMatcher` lowercases the term and calls `includes()`. A literal
+term that happens to be an invalid regex — a method signature, `read(`, `[` —
+is therefore rejected by the table and matched by the batch table and the CSV.
+
+Evidence:
+`POST /api/raw-events {filePath: tests/fixtures/author_aemerror.log, logType:"error", search:"read("}`
+→ `{success:false, error:"Invalid regex: Invalid regular expression: /read(/i: Unterminated group"}`,
+and `/api/filter {filePath, filters:{search:"read("}}` rejects it the same way,
+while
+`POST /api/raw-events/batch {input:[author_aemerror.log, aemerror_iso_offset.log], search:"read("}`
+→ `total` 1 and `POST /api/export/csv {mode:"batch", …search:"read("}` → 1 data row.
+
+Deferred: two honest behaviours meet, so this needs a vocabulary decision —
+either both sides are literal (`buildDispatcherFilter`/`buildHttpdErrorFilter`
+already fall back to `includes()` after `isSafeRegex`), or the batch matcher
+compiles a regex too and its exports start rejecting the same input.
+
+### IMP-27 · `/api/filter/batch` publishes level counts for the filtered rows, `/api/raw-events/batch` for the level-agnostic ones
+
+`analyzeMergedErrorFiltersFromBatch` counts levels inside the already-level-filtered
+loop, so the batch filter endpoint answers with the selected level's distribution,
+while `getLogBatchPage` re-streams without the level (sweep #53) and answers with
+the base one. LOG-TYPES says "the batch page reports `levelCounts` for the
+level-agnostic filter set", which now holds for only one of the two batch routes.
+
+Evidence: for the same files and filter,
+`POST /api/filter/batch {input:[author_aemerror.log, aemerror_iso_offset.log], filters:{level:"ERROR"}}`
+→ `levelCounts {"ALL":3,"ERROR":3,"WARN":0,…}`, while
+`POST /api/raw-events/batch` with the same `filters` → `{"ALL":5,"ERROR":3,"WARN":2,…}`.
+
+Deferred: no visible breakage today — the dashboard reads the filter payload's
+counts once at `setupBatchFilters` (before any level is selected) and every later
+level change goes through `/api/raw-events/batch` — so the fix is a contract
+decision: compute base counts in the filter path too, or stop publishing
+`levelCounts` from `/api/filter/batch` and narrow the LOG-TYPES sentence.
+
+### IMP-28 · A batch cannot match text that exists only in the raw line (`pid`/`tid`)
+
+`normalizeCorrelationEvent` drops `pid`, `tid` and `rawLine`, so the batch search
+text has nothing to compare against for Apache error rows: the single-file
+httpderror filter searches `entry.rawLine`, and the batch event never carries it.
+
+Evidence: `POST /api/raw-events {filePath: tests/fixtures/httpd_error_search_fields.log, logType:"httpderror", search:"pid 1"}`
+→ `total` 2 and `search:"140293638175624"` → 1, while the same searches on
+`/api/raw-events/batch {input:[httpd_error_search_fields.log, apache_error.log]}`
+→ 0 rows with `success:true`.
+
+Deferred: retaining `rawLine` (or `pid`/`tid`) on every correlation event is a
+payload-size decision, not a matcher fix — a mixed batch of 50k rows would carry
+the whole line twice. `pod` had the same shape and is fixed (sweep #54) because
+the event already carried it.
+
 ### IMP-24 · `levelCounts` is an error-log vocabulary, yet every batch type publishes it
 
 `createEmptyMergedErrorStats()` seeds `levelCounts` with ALL/ERROR/WARN/INFO/DEBUG
