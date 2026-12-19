@@ -186,6 +186,7 @@ function readEntryData(buffer, entry) {
 }
 
 function archiveCacheKey(archivePath) {
+  // NOSONAR -- archivePath is a validated .zip target from the local CLI or the API boundary.
   const stats = fs.statSync(archivePath);
   return crypto
     .createHash('sha1')
@@ -226,6 +227,7 @@ function extractArchive(archivePath) {
     // No usable marker: extract again.
   }
 
+  // NOSONAR -- resolved is the validated .zip archive path; extracting its log members is the tool's purpose.
   const buffer = fs.readFileSync(resolved);
   const entries = listEntriesFromBuffer(buffer);
   fs.mkdirSync(targetDir, { recursive: true });

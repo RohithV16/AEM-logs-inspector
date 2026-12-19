@@ -2,8 +2,14 @@
 
 A Node.js tool for analyzing Adobe Experience Manager (AEM) logs. Provides both a CLI interface and an interactive Express-based web dashboard with real-time monitoring, advanced filtering, and Cloud Manager integration.
 
+## Documentation
+
+- **[Usage guide](docs/USAGE.md)** — npx/CLI commands, supported log types, ZIP bundles, mixed batches, dashboard walkthrough with screenshots, and current known limitations.
+- **[Architecture](docs/ARCHITECTURE.md)** — log-type registry, content-scored detection, analysis services, archive extraction, batch parity, API boundaries, and dashboard mapping.
+
 ## Table of Contents
 
+- [Documentation](#documentation)
 - [Features](#features)
 - [Installation](#installation)
 - [Usage](#usage)
@@ -82,8 +88,17 @@ A Node.js tool for analyzing Adobe Experience Manager (AEM) logs. Provides both 
 ## Installation
 
 ### Prerequisites
-- Node.js 16 or higher
+- Node.js 18 or higher
 - npm or yarn
+
+### Run with npx (no install)
+```bash
+# Analyze a local log file
+npx aem-log-analyzer /path/to/log.log
+
+# Start the web dashboard
+npx aem-log-analyzer dashboard
+```
 
 ### Local Setup
 ```bash
@@ -122,17 +137,20 @@ To use Cloud Manager log download and tail features, you need the Adobe I/O CLI:
 Analyze a local log file:
 
 ```bash
-# Basic usage
+# Run without installing
+npx aem-log-analyzer /path/to/log.log
+
+# Or from a local checkout
 npm start /path/to/log.log
 
 # Explicit analyze command
-node src/index.js analyze /path/to/log.log
+npx aem-log-analyzer analyze /path/to/log.log
 ```
 
 Cloud Manager analysis:
 
 ```bash
-node src/index.js cloudmanager analyze \
+npx aem-log-analyzer cloudmanager analyze \
   --programId <id> \
   --environmentId <id> \
   --service <name> \
@@ -155,6 +173,9 @@ node src/index.js cloudmanager analyze \
 Start the dashboard:
 
 ```bash
+npx aem-log-analyzer dashboard
+
+# Or from a local checkout
 npm run dashboard
 ```
 

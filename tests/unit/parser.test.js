@@ -167,6 +167,16 @@ describe('parser - simple logger format (ISSUE-002)', () => {
     expect(entry.httpMethod).toBe('');
   });
 
+  test('parseLine accepts a simple logger timestamp without milliseconds', () => {
+    const entry = parseLine('29.03.2026 00:00:00 [thread-1] *ERROR* [com.example.Component] Something went wrong');
+
+    expect(entry).not.toBeNull();
+    expect(entry.timestamp).toBe('29.03.2026 00:00:00');
+    expect(entry.level).toBe('ERROR');
+    expect(entry.logger).toBe('com.example.Component');
+    expect(entry.message).toBe('Something went wrong');
+  });
+
   test('parseLine handles simple logger with dots in message', () => {
     const entry = parseLine('29.03.2026 00:00:01.000 [thread-1] *WARN* [com.example.Cache] Cache miss for /content/page');
 

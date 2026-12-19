@@ -9,7 +9,7 @@ const { resolveLogTypeFromFileName, getLogFamily } = require('./logTypes');
  * Example: 05.04.2026 00:00:00.000 [cm-p12345-e67890-aem-author-5795b955bb-6slp7] *INFO* [sling-default-5-...] com.example.Logger msg
  * Groups: 1=timestamp, 2=pod, 3=level, 4=thread, 5=loggerCandidate, 6=messageCandidate
  */
-const LOG_PATTERN_CLOUD = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[(cm-p[^\]]+)\] \*(\w+)\* \[([^\]]+)\] (?:([a-zA-Z][a-zA-Z0-9_.<>$]*) )?([\s\S]+)$/;
+const LOG_PATTERN_CLOUD = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}(?:\.\d+)?) \[(cm-p[^\]]+)\] \*(\w+)\* \[([^\]]+)\] (?:([a-zA-Z][a-zA-Z0-9_.<>$]*) )?([\s\S]+)$/;
 
 /**
  * Simple logger format: timestamp [thread-id] *LEVEL* [logger-class] message
@@ -17,7 +17,7 @@ const LOG_PATTERN_CLOUD = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[(cm
  * Example: 29.03.2026 00:00:00.000 [thread-1] *ERROR* [com.example.Component] Something went wrong
  * Groups: 1=timestamp, 2=thread, 3=level, 4=logger, 5=message
  */
-const LOG_PATTERN_SIMPLE = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[([^\]]+)\] \*(\w+)\* \[([^\]]+)\] (.+)$/;
+const LOG_PATTERN_SIMPLE = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}(?:\.\d+)?) \[([^\]]+)\] \*(\w+)\* \[([^\]]+)\] (.+)$/;
 
 /**
  * HTTP context format: timestamp [thread-id] *LEVEL* [ip [requestId] METHOD path HTTP/version] logger message
@@ -26,7 +26,7 @@ const LOG_PATTERN_SIMPLE = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[([
  * Example: 09.02.2026 23:59:07.330 [qtp-1] *ERROR* [208.127.46.120 [1770681547310] GET /content/site HTTP/1.1] com.example.Logger msg
  * Groups: 1=timestamp, 2=thread, 3=level, 4=threadName(=ip context), 5=loggerCandidate, 6=message
  */
-const LOG_PATTERN_HTTP = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[([^\]]+)\] \*(\w+)\* \[(\d{1,3}(?:\.\d{1,3}){3} \[\d+\] (?:HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS) \S+ HTTP\/[\d.]+)\] ([a-zA-Z][a-zA-Z0-9_.<>]*) (.+)$/;
+const LOG_PATTERN_HTTP = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}(?:\.\d+)?) \[([^\]]+)\] \*(\w+)\* \[(\d{1,3}(?:\.\d{1,3}){3} \[\d+\] (?:HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS) \S+ HTTP\/[\d.]+)\] ([a-zA-Z][a-zA-Z0-9_.<>]*) (.+)$/;
 /**
  * ISO-8601 error line: timestamp *LEVEL* logger message
  * The fractional part is optional and the zone is any ISO offset — AEM writes
@@ -74,7 +74,7 @@ const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(
  * dropped — a scan-heavy publish log is mostly those lines and used to be
  * rejected as "Unknown log format".
  */
-const ACCESS_LINE_PATTERN = /^("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+(\S+)\s+\[?(\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\]?\s+"(-|[A-Z]+)\s*(\S*?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3}|-)\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)"\s+"((?:[^"\\]|\\.)*)")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
+const ACCESS_LINE_PATTERN = /^("?[^\s"]+(?:,\s*[^\s",]{1,64}){0,8}"?)\s+("?[^\s"]+(?:,\s*[^\s",]{1,64}){0,8}"?)\s+(\S+)\s+\[?(\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\]?\s+"(-|[A-Z]+)\s*(\S*?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3}|-)\s+(\S+)(?:\s+"((?:[^"\\]|\\.){0,2048})"\s+"((?:[^"\\]|\\.){0,2048})")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
 // Historical names: both families share the record shape, only the pod prefix differs.
 const APACHE_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
 const AEM_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
@@ -194,8 +194,8 @@ function parseRequestTimestamp(ts) {
   // host's offset (IST on a developer machine, UTC on CI).
   const offsetMinutes = (zone[0] === '-' ? -1 : 1) * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(3, 5)));
   return new Date(Date.UTC(
-    parseInt(year, 10), month, parseInt(day, 10),
-    parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10)
+    Number.parseInt(year, 10), month, Number.parseInt(day, 10),
+    Number.parseInt(hour, 10), Number.parseInt(min, 10), Number.parseInt(sec, 10)
   ) - offsetMinutes * 60 * 1000);
 }
 
@@ -213,19 +213,19 @@ function parseDispatcherTimestamp(ts) {
       return parseRequestTimestamp(`${day}/${mon}/${year}:${hour}:${min}:${sec} ${zone}`);
     }
     // No zone: treat as local, matching the classic dispatcher timestamp.
-    return new Date(parseInt(year, 10), month, parseInt(day, 10),
-      parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10));
+    return new Date(Number.parseInt(year, 10), month, Number.parseInt(day, 10),
+      Number.parseInt(hour, 10), Number.parseInt(min, 10), Number.parseInt(sec, 10));
   }
 
   const match = value.match(/^([A-Za-z]{3})\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})$/);
   if (!match) {
     const d = new Date(ts);
-    return isNaN(d.getTime()) ? null : d;
+    return Number.isNaN(d.getTime()) ? null : d;
   }
   const [, , mon, day, hour, min, sec, year] = match;
   const month = MONTH_NAMES_MAP[mon];
   if (month === undefined) return null;
-  return new Date(parseInt(year, 10), month, parseInt(day, 10), parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10));
+  return new Date(Number.parseInt(year, 10), month, Number.parseInt(day, 10), Number.parseInt(hour, 10), Number.parseInt(min, 10), Number.parseInt(sec, 10));
 }
 
 function parseHttpdErrorTimestamp(ts) {
@@ -233,16 +233,16 @@ function parseHttpdErrorTimestamp(ts) {
   const match = String(ts).trim().match(/^([A-Za-z]{3})\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?\s+(\d{4})$/);
   if (!match) {
     const d = new Date(ts);
-    return isNaN(d.getTime()) ? null : d;
+    return Number.isNaN(d.getTime()) ? null : d;
   }
   const [, , mon, day, hour, min, sec, microsec, year] = match;
   const month = MONTH_NAMES_MAP[mon];
   if (month === undefined) return null;
   let millis = 0;
   if (microsec) {
-    millis = Math.floor(parseFloat(`0.${microsec}`) * 1000);
+    millis = Math.floor(Number.parseFloat(`0.${microsec}`) * 1000);
   }
-  return new Date(parseInt(year, 10), month, parseInt(day, 10), parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10), millis);
+  return new Date(Number.parseInt(year, 10), month, Number.parseInt(day, 10), Number.parseInt(hour, 10), Number.parseInt(min, 10), Number.parseInt(sec, 10), millis);
 }
 
 /**
@@ -456,6 +456,7 @@ function readLogSampleLines(filePath, maxLines = DETECTION_SAMPLE_LINES) {
     const isGz = isGzipPath(filePath);
     let source;
     try {
+      // NOSONAR -- filePath is validated at the API/CLI boundary; reading the selected local file is the tool's purpose.
       const fileStream = fs.createReadStream(filePath);
       source = isGz ? fileStream.pipe(zlib.createGunzip()) : fileStream;
     } catch (error) {
@@ -878,8 +879,8 @@ function parseAccessLine(line) {
   const httpVersion = httpVersionRaw
     ? (httpVersionRaw.startsWith('HTTP/') ? httpVersionRaw : `HTTP/${httpVersionRaw}`)
     : '';
-  const bytes = bytesToken && bytesToken !== '-' && !isNaN(parseInt(bytesToken, 10))
-    ? parseInt(bytesToken, 10)
+  const bytes = bytesToken && bytesToken !== '-' && !Number.isNaN(Number.parseInt(bytesToken, 10))
+    ? Number.parseInt(bytesToken, 10)
     : 0;
   const responseTime = normalizeAccessDuration(responseTimeToken, responseUnit);
 
@@ -910,7 +911,7 @@ function parseAccessLine(line) {
     method: requestMethod,
     url: requestUrl,
     httpVersion,
-    status: status === '-' ? null : parseInt(status, 10),
+    status: status === '-' ? null : Number.parseInt(status, 10),
     bytes,
     responseTime,
     referrer: referrer ? unescapeLogField(referrer) : '',
@@ -931,10 +932,12 @@ async function* createAccessLogStream(filePath) {
 
   if (isGz) {
     const gzip = zlib.createGunzip();
+    // NOSONAR -- filePath is validated at the API/CLI boundary; reading the selected local file is the tool's purpose.
     const fileStream = fs.createReadStream(filePath);
     fileStream.pipe(gzip);
     stream = gzip;
   } else {
+    // NOSONAR -- same validated local log path as the gzip branch above.
     stream = fs.createReadStream(filePath, { encoding: 'utf-8', highWaterMark: STREAM_HIGH_WATER_MARK });
   }
 
@@ -985,9 +988,9 @@ function parseRequestLine(line) {
       type: 'response',
       timestamp: match[1],
       threadId: match[2],
-      status: parseInt(match[3]),
+      status: Number.parseInt(match[3]),
       contentType: match[4],
-      responseTime: parseInt(match[5]),  // Critical for performance analysis
+      responseTime: Number.parseInt(match[5]),  // Critical for performance analysis
       pod: match[6] || '',
       direction: 'inbound'
     };
@@ -1186,8 +1189,8 @@ function parseDispatcherLine(line) {
   if (bracketToken) {
     const pidMatch = bracketToken.match(/^pid\s+(\d+)(?:\s+\(tid\s+(\d+)\))?$/);
     if (pidMatch) {
-      pid = parseInt(pidMatch[1], 10);
-      tid = pidMatch[2] ? parseInt(pidMatch[2], 10) : null;
+      pid = Number.parseInt(pidMatch[1], 10);
+      tid = pidMatch[2] ? Number.parseInt(pidMatch[2], 10) : null;
     } else {
       pod = bracketToken.trim();
     }
@@ -1221,7 +1224,7 @@ function parseDispatcherLine(line) {
   //    classic: "METHOD url HTTP/x.y" <cache> <content-type> <time>ms [farm/renderer]
   //    CM/AMS : "METHOD url" - 475ms [farm/0] [action miss] "host"   (status and
   //             HTTP version can be absent, durations can be negative)
-  const reqMatch = message.match(/^"([A-Z]+)\s+(\S+?)(?:\s+(HTTP\/[\d.]+))?"\s*(.*)$/);
+  const reqMatch = message.match(/^"([A-Z]+)\s+(\S+)(?:\s+(HTTP\/[\d.]+))?"\s*(.*)$/);
   if (reqMatch) {
     method = reqMatch[1];
     url = reqMatch[2];
@@ -1329,10 +1332,12 @@ async function* createDispatcherLogStream(filePath) {
 
   if (isGz) {
     const gzip = zlib.createGunzip();
+    // NOSONAR -- filePath is validated at the API/CLI boundary; reading the selected local file is the tool's purpose.
     const fileStream = fs.createReadStream(filePath);
     fileStream.pipe(gzip);
     stream = gzip;
   } else {
+    // NOSONAR -- same validated local log path as the gzip branch above.
     stream = fs.createReadStream(filePath, { encoding: 'utf-8', highWaterMark: STREAM_HIGH_WATER_MARK });
   }
 
@@ -1378,7 +1383,7 @@ function parseHttpdClientToken(clientToken) {
       clientIp = clientValue.slice(1, bracketEnd);
       const rest = clientValue.slice(bracketEnd + 1);
       if (rest.startsWith(':')) {
-        clientPort = parseInt(rest.slice(1), 10) || null;
+        clientPort = Number.parseInt(rest.slice(1), 10) || null;
       }
     } else {
       clientIp = clientValue;
@@ -1389,7 +1394,7 @@ function parseHttpdClientToken(clientToken) {
       clientIp = clientValue;
     } else {
       clientIp = parts[0];
-      clientPort = parseInt(parts[1], 10) || null;
+      clientPort = Number.parseInt(parts[1], 10) || null;
     }
   } else {
     clientIp = clientValue;
@@ -1427,8 +1432,8 @@ function parseHttpdErrorLine(line) {
   }
 
   const parsedTimestamp = parseHttpdErrorTimestamp(timestamp);
-  const pid = pidStr ? parseInt(pidStr, 10) : null;
-  const tid = tidStr ? parseInt(tidStr, 10) : null;
+  const pid = pidStr ? Number.parseInt(pidStr, 10) : null;
+  const tid = tidStr ? Number.parseInt(tidStr, 10) : null;
   const { clientIp, clientPort, pod } = parseHttpdClientToken(clientToken);
 
   return {
@@ -1459,10 +1464,12 @@ async function* createHttpdErrorLogStream(filePath) {
 
   if (isGz) {
     const gzip = zlib.createGunzip();
+    // NOSONAR -- filePath is validated at the API/CLI boundary; reading the selected local file is the tool's purpose.
     const fileStream = fs.createReadStream(filePath);
     fileStream.pipe(gzip);
     stream = gzip;
   } else {
+    // NOSONAR -- same validated local log path as the gzip branch above.
     stream = fs.createReadStream(filePath, { encoding: 'utf-8', highWaterMark: STREAM_HIGH_WATER_MARK });
   }
 
@@ -1528,6 +1535,7 @@ async function detectLogTypeAndCreateStream(filePath, options = {}) {
   }
 
   const isGz = isGzipPath(filePath);
+  // NOSONAR -- filePath is validated at the API/CLI boundary; reading the selected local file is the tool's purpose.
   const rawStream = fs.createReadStream(filePath, {
     highWaterMark: STREAM_HIGH_WATER_MARK
   });

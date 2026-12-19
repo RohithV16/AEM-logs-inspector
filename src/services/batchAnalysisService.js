@@ -13,10 +13,13 @@ const { resolveAnalysisTargets } = require('../utils/files');
 const { buildAdvancedMatcher } = require('./searchBuilder');
 const { toNumericBound } = require('../utils/filters');
 const { parseTimestampAsUtc } = require('../utils/dates');
+const { assertParsableNumericFilters } = require('../utils/filters');
+const { nearestRank } = require('../utils/stats');
 const { buildCorrelationData, normalizeCorrelationEvent, getTimestampValue, getHourBucket, buildFilterOptionsFromStats } = require('./correlationService');
 const { normalizeMessage } = require('../grouper');
 const { extractExceptionNames } = require('./errorLogService');
 const { categorizeError } = require('../categorizer');
+const { compareStrings } = require('../utils/sort');
 
 function normalizeBatchTargets(input) {
   if (Array.isArray(input) && input.every(item => item && typeof item === 'object' && item.filePath)) {
@@ -120,15 +123,6 @@ function incrementTimelineBucket(timeline, hour, fields) {
   Object.entries(fields).forEach(([key, value]) => {
     timeline[hour][key] = (timeline[hour][key] || 0) + value;
   });
-}
-
-/* Nearest-rank percentile: the p-th percentile is the ceil(p*n)-th smallest
-   value. Math.floor(n*p) reports p95 as the maximum for any file with <= 20
-   timed records. Shared with requestLogService's definition on purpose. */
-function nearestRank(sorted, p) {
-  if (!sorted.length) return null;
-  const rank = Math.ceil(p * sorted.length) - 1;
-  return sorted[Math.min(Math.max(rank, 0), sorted.length - 1)];
 }
 
 /* The hourly axis is the wall clock written in the line, not the instant that
@@ -594,12 +588,12 @@ function finalizeMergedErrorStats(stats) {
     exceptions: stats.exceptions,
     packageThreads: stats.packageThreads,
     packageExceptions: stats.packageExceptions,
-    categories: Object.keys(stats.categories || {}).sort(),
+    categories: Object.keys(stats.categories || {}).sort(compareStrings),
 
     timeline: stats.timeline,
     hourlyHeatmap: {
       heatmap: stats.hourlyHeatmap.heatmap,
-      days: Array.from(stats.hourlyHeatmap.days).sort()
+      days: Array.from(stats.hourlyHeatmap.days).sort(compareStrings)
     },
     summary: {
       totalErrors: stats.summary.totalErrors,
@@ -712,6 +706,7 @@ function buildBatchEventMatcher(filters = {}) {
   const pod = String(filters.pod || '').trim();
   const clientIp = String(filters.clientIp || '').trim();
   const farm = String(filters.farm || '').trim();
+  const renderer = String(filters.renderer || '').trim();
   const filterAction = String(filters.filterAction || '').trim();
   /* filterOptions advertises the httpderror `modules`/`errorCodes` buckets
      (LOG-TYPES.md §6) and the dashboard's batch panel populates the module and
@@ -782,7 +777,7 @@ function buildBatchEventMatcher(filters = {}) {
       if (!matches) return false;
     }
     if (hourOfDay !== null) {
-      const eventHour = event.hour ? Number(event.hour.slice(-2)) : NaN;
+      const eventHour = event.hour ? Number(event.hour.slice(-2)) : Number.NaN;
       if (!Number.isFinite(hourOfDay) || !Number.isFinite(eventHour) || eventHour !== hourOfDay) return false;
     }
     if (logType && event.logType !== logType) return false;
@@ -798,6 +793,7 @@ function buildBatchEventMatcher(filters = {}) {
     // one changed nothing.
     if (clientIp && event.clientIp !== clientIp) return false;
     if (farm && event.farm !== farm) return false;
+    if (renderer && String(event.renderer || '') !== renderer) return false;
     if (filterAction && String(event.filterAction || event.action || '').toUpperCase() !== filterAction.toUpperCase()) return false;
     if (module && module.toUpperCase() !== 'ALL' && String(event.module || '').toLowerCase() !== module.toLowerCase()) return false;
     if (errorCode && errorCode.toUpperCase() !== 'ALL' && String(event.errorCode || '').toUpperCase() !== errorCode.toUpperCase()) return false;
@@ -940,26 +936,26 @@ async function createMergedContexts(filePaths, options = {}) {
 async function* mergeNormalizedEvents(filePaths, options = {}) {
   const contexts = await createMergedContexts(filePaths, options);
 
-  try {
-    while (true) {
-      const active = contexts.filter(context => !context.current.done);
-      if (!active.length) break;
+  // No try/finally: a `return` inside `finally` replaces whatever the block
+  // was doing, including an exception thrown by a parser, which turned a
+  // failing merge into a silent success (Sonar S1143).
+  while (true) {
+    const active = contexts.filter(context => !context.current.done);
+    if (!active.length) break;
 
-      let selected = active[0];
-      for (let i = 1; i < active.length; i++) {
-        const candidate = active[i];
-        if (candidate.current.value && selected.current.value &&
-            getTimestampValue(candidate.current.value.timestamp) < getTimestampValue(selected.current.value.timestamp)) {
-          selected = candidate;
-        }
+    let selected = active[0];
+    for (let i = 1; i < active.length; i++) {
+      const candidate = active[i];
+      if (candidate.current.value && selected.current.value &&
+          getTimestampValue(candidate.current.value.timestamp) < getTimestampValue(selected.current.value.timestamp)) {
+        selected = candidate;
       }
-
-      yield selected.current.value;
-      selected.current = await selected.iterator.next();
     }
-  } finally {
-    return contexts;
+
+    yield selected.current.value;
+    selected.current = await selected.iterator.next();
   }
+  return contexts;
 }
 
 async function collectBatchEvents(input, filters = {}, options = {}) {
@@ -1086,9 +1082,14 @@ async function analyzeMergedErrorFilters(input, filters = {}) {
 }
 
 async function analyzeBatch(input, filters = {}, onProgress) {
+  /* Library callers get the route's validation: an unreadable numeric bound is
+     reported, not silently read as "no bound" (IMP-44). */
+  assertParsableNumericFilters(filters);
   const filePaths = normalizeBatchTargets(input);
   const totalFiles = filePaths.length;
-  const matcher = buildBatchEventMatcher({ advancedRules: filters.advancedRules || [] });
+  /* Every filter the caller supplied, not only advancedRules: this route
+     accepted the documented vocabulary and analysed every row (D1/IMP-21). */
+  const matcher = buildBatchEventMatcher(filters);
   const contexts = await createMergedContexts(filePaths, {
     matcher,
     compact: true,
@@ -1336,8 +1337,5 @@ module.exports = {
   analyzeMergedErrorFilters,
   buildBatchEventMatcher,
   collectBatchEvents,
-  countAndExtractBatchEntries,
-  // Shared percentile definition: the filtered batch summary must use the same
-  // nearest-rank rule as this module instead of carrying another copy (IMP-10).
-  nearestRank,
+  countAndExtractBatchEntries
 };

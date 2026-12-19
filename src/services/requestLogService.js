@@ -7,6 +7,8 @@ const { STREAM_THRESHOLD } = require('../utils/constants');
 const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
 const { toNumericBound } = require('../utils/filters');
 const { getHourBucket } = require('./correlationService');
+const { nearestRank } = require('../utils/stats');
+const { compareStrings } = require('../utils/sort');
 
 /* === Core Analysis === */
 
@@ -82,7 +84,7 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
        may carry a duration while the status field is "-" (upstream answered
        nothing), and the per-hour timeline already counts those as slow; gating
        the summary on the status reported 0 ms for every such request. */
-    if (typeof entry.responseTime === 'number' && !isNaN(entry.responseTime)) {
+    if (typeof entry.responseTime === 'number' && !Number.isNaN(entry.responseTime)) {
       const responseTime = entry.responseTime;
       responseTimes.push(responseTime);
       totalResponseTime += responseTime;
@@ -137,13 +139,6 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
      Math.floor(n*p) must not be used directly — it returns rank floor(n*p)+1
      and reports p95 as the maximum for any file with <= 20 timed records. */
   responseTimes.sort((a, b) => a - b);
-  const nearestRank = (sorted, p) => {
-    // No timed record means "not measured": null, not a measured 0 ms. A log
-    // without a duration column used to report p50 0 next to real rows.
-    if (!sorted.length) return null;
-    const rank = Math.ceil(p * sorted.length) - 1;
-    return sorted[Math.min(Math.max(rank, 0), sorted.length - 1)];
-  };
   const avgResponseTime = responseTimes.length > 0 ? Math.round(totalResponseTime / responseTimes.length) : null;
   const p50 = nearestRank(responseTimes, 0.5);
   const p95 = nearestRank(responseTimes, 0.95);
@@ -160,10 +155,10 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
       p99ResponseTime: p99
     },
     filterOptions: {
-      methods: Object.keys(methods).sort(),
-      statuses: Object.keys(statuses).map(s => parseInt(s)).sort((a, b) => a - b),
-      pods: Object.keys(pods).sort(),
-      clientIps: Object.keys(clientIps).sort()
+      methods: Object.keys(methods).sort(compareStrings),
+      statuses: Object.keys(statuses).map(s => Number.parseInt(s)).sort((a, b) => a - b),
+      pods: Object.keys(pods).sort(compareStrings),
+      clientIps: Object.keys(clientIps).sort(compareStrings)
     },
     results: Object.entries(urls).map(([url, count]) => ({ url, count })).sort((a, b) => b.count - a.count),
     methods,
@@ -180,7 +175,8 @@ async function analyzeRequestLogFromStream(stream, filePath, onProgress) {
 }
 
 async function analyzeRequestLog(filePath, onProgress, options = {}) {
-  if (shouldUseWorkerForAnalysis(filePath, options)) {
+  const useWorker = Boolean(shouldUseWorkerForAnalysis(filePath, options));
+  if (useWorker) {
     return runAnalysisWorker(filePath, onProgress);
   }
 

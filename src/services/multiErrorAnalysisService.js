@@ -1,4 +1,6 @@
 const path = require('path');
+const { nearestRank } = require('../utils/stats');
+const { normalizeFilterAliases } = require('../utils/filterAliases');
 const { detectLogSignature } = require('../parser');
 const { resolveAnalysisTargets } = require('../utils/files');
 const { buildFilterOptionsFromStats, buildCorrelationData } = require('./correlationService');
@@ -7,13 +9,13 @@ const { normalizeMessage } = require('../grouper');
 const { parseTimestampAsUtc } = require('../utils/dates');
 const { assertParsableNumericFilters } = require('../utils/filters');
 const { categorizeError } = require('../categorizer');
+const { compareStrings } = require('../utils/sort');
 const {
   analyzeBatch,
   analyzeMergedErrorFilters: analyzeMergedErrorFiltersFromBatch,
   collectBatchEvents,
   countAndExtractBatchEntries,
-  buildBatchEventMatcher,
-  nearestRank
+  buildBatchEventMatcher
 } = require('./batchAnalysisService');
 
 function summarizeSourceTypes(sources = []) {
@@ -258,7 +260,7 @@ function finalizeTypeStats(stats, batchLogType, baseSummary = {}) {
     threads: stats.threads,
     packages: stats.packages,
     exceptions: stats.exceptions,
-    categories: Object.keys(stats.categories || {}).sort()
+    categories: Object.keys(stats.categories || {}).sort(compareStrings)
   };
 
   /* The single-file request/access summaries publish avg/p50/p95/p99,
@@ -328,11 +330,11 @@ function finalizeTypeStats(stats, batchLogType, baseSummary = {}) {
    /api/raw-events already clamps both; the batch page and multi-error routes
    read the same vocabulary and must report the page they actually served. */
 function normalizePagination(body = {}) {
-  const page = Math.max(1, parseInt(body.page, 10) || 1);
+  const page = Math.max(1, Number.parseInt(body.page, 10) || 1);
   const requestedPerPage = body.perPage === undefined || body.perPage === null
     ? body.limit
     : body.perPage;
-  const perPage = Math.max(1, parseInt(requestedPerPage, 10) || 50);
+  const perPage = Math.max(1, Number.parseInt(requestedPerPage, 10) || 50);
   return { page, perPage };
 }
 
@@ -385,6 +387,7 @@ function buildBatchFiltersFromBody(body = {}) {
     cacheStatus,
     clientIp,
     farm,
+    renderer,
     filterAction,
     module,
     errorCode,
@@ -409,7 +412,8 @@ function buildBatchFiltersFromBody(body = {}) {
     sourceFile,
     logType,
     method,
-    status: httpStatus || status,
+    status,
+    httpStatus,
     pod,
     // The export reads minTime/maxTime at the top level; accepting the same
     // aliases here keeps the table, the filtered summary and the CSV in step.
@@ -420,8 +424,10 @@ function buildBatchFiltersFromBody(body = {}) {
        was forwarded, so a `cacheStatus` selection (top level or inside
        `filters`) reached the matcher empty and every row came back with
        success:true while /api/filter and /api/raw-events filtered. */
-    cache: cache || cacheStatus || (filters || {}).cacheStatus,
-    country: clientCountry || country,
+    cache,
+    cacheStatus,
+    country,
+    clientCountry,
     /* The matcher has branches for `clientIp`, `farm` and `filterAction`, and
        the batch payload advertises `clientIps`/`farms`/`filterActions` as chips,
        but only the `filters` copy of those keys reached it: a top-level
@@ -431,6 +437,7 @@ function buildBatchFiltersFromBody(body = {}) {
     clientIp,
     farm,
     filterAction,
+    renderer,
     // Same omission as the three above: the httpderror chips (modules,
     // errorCodes) are published by the filtered summary and selected in the
     // dashboard, but only their `filters` copy reached the matcher.
@@ -449,7 +456,10 @@ function buildBatchFiltersFromBody(body = {}) {
      the single-file routes returned the whole file. Report it instead, the
      same way assertParsableDateBounds() reports an unreadable date. */
   assertParsableNumericFilters(merged);
-  return merged;
+  // One precedence rule for both positions: an explicitly supplied canonical
+  // value wins, whichever spelling the caller used is then populated for every
+  // consumer below (IMP-11).
+  return normalizeFilterAliases(merged);
 }
 
 async function resolveBatchSources(input) {

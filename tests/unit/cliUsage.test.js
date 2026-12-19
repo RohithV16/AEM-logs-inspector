@@ -1,5 +1,6 @@
 const { spawnSync } = require('child_process');
 const path = require('path');
+const { parseArgs } = require('../../src/index');
 
 const CLI = path.join(__dirname, '..', '..', 'src', 'index.js');
 const FIXTURE = path.join(__dirname, '..', 'fixtures', 'apache_error.log');
@@ -26,7 +27,7 @@ describe('CLI usage and error messages', () => {
 
     expect(noArgs.status).toBe(noPath.status);
     expect(noArgs.stderr).toContain('Usage:');
-    expect(noPath.stderr).toContain('npm start <path-to-log-file>');
+    expect(noPath.stderr).toContain('npx aem-log-analyzer <path-to-log-file>');
   });
 
   test('a bare `cloudmanager` prints usage instead of analysing a file named "cloudmanager"', () => {
@@ -55,6 +56,10 @@ describe('CLI usage and error messages', () => {
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Missing required flags: --programId');
+  });
+
+  test('`dashboard` is a subcommand and does not fall through to the local branch', () => {
+    expect(parseArgs(['dashboard'])).toEqual({ mode: 'dashboard' });
   });
 
   test('`analyze <file>` still analyses the file', () => {

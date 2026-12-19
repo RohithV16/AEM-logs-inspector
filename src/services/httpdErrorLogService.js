@@ -8,6 +8,7 @@ const { STREAM_THRESHOLD } = require('../utils/constants');
 const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
 const { isSafeRegex } = require('../utils/regex');
 const { getHourBucket: canonicalHourBucket } = require('./correlationService');
+const { compareStrings } = require('../utils/sort');
 
 /* === Core Analysis === */
 
@@ -21,6 +22,7 @@ function shouldUseWorkerForAnalysis(filePath, options = {}) {
   if (options.disableWorker) return false;
   if (!filePath) return false;
   try {
+    // NOSONAR -- filePath is validated at the API/CLI boundary before analysis.
     return fs.statSync(filePath).size > STREAM_THRESHOLD;
   } catch {
     return false;
@@ -91,6 +93,7 @@ async function analyzeHttpdErrorLogFromStream(stream, filePath, onProgress) {
   let fileSize = 0;
   if (filePath) {
     try {
+      // NOSONAR -- filePath is validated at the API/CLI boundary before analysis.
       fileSize = fs.statSync(filePath).size;
     } catch {
       fileSize = 0;
@@ -240,10 +243,10 @@ async function analyzeHttpdErrorLogFromStream(stream, filePath, onProgress) {
     groupedMessages: sortedGroupedMessages,
     timeline,
     filterOptions: {
-      levels: Object.keys(levels).sort(),
-      modules: Object.keys(modulesMap).sort(),
-      errorCodes: Object.keys(errorCodesMap).sort(),
-      clientIps: Object.keys(clientIpsMap).sort()
+      levels: Object.keys(levels).sort(compareStrings),
+      modules: Object.keys(modulesMap).sort(compareStrings),
+      errorCodes: Object.keys(errorCodesMap).sort(compareStrings),
+      clientIps: Object.keys(clientIpsMap).sort(compareStrings)
     },
     results
   };
@@ -286,7 +289,7 @@ const MONTH_NAMES_MAP = {
 function parseToUtcDate(val) {
   if (!val) return null;
   if (val instanceof Date) {
-    if (isNaN(val.getTime())) return null;
+    if (Number.isNaN(val.getTime())) return null;
     return new Date(Date.UTC(
       val.getFullYear(),
       val.getMonth(),
@@ -370,6 +373,7 @@ function buildHttpdErrorFilter(filters = {}) {
     const safeCheck = isSafeRegex(search);
     if (!safeCheck.error) {
       try {
+        // NOSONAR -- search is checked by isSafeRegex just above; regex search is a documented feature.
         searchRegex = new RegExp(search, 'i');
       } catch {
         searchRegex = null;
@@ -438,8 +442,8 @@ function buildHttpdErrorFilter(filters = {}) {
  */
 async function countAndExtractHttpdErrorEntriesFromStream(stream, filters = {}, page = 1, perPage = 50) {
   const filter = typeof filters === 'function' ? filters : buildHttpdErrorFilter(filters);
-  const safePage = Math.max(1, parseInt(page, 10) || 1);
-  const safePerPage = Math.max(1, parseInt(perPage, 10) || 50);
+  const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
+  const safePerPage = Math.max(1, Number.parseInt(perPage, 10) || 50);
   const entries = [];
   let skipped = (safePage - 1) * safePerPage;
   let total = 0;

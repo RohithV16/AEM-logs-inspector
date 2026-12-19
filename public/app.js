@@ -1,3 +1,6 @@
+/* String-key comparator (Sonar S2871): keeps the API's code-unit ordering. */
+const compareStrings = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 const filePathInput = document.getElementById('filePath');
 const analyzeBtn = document.getElementById('analyzeBtn');
 const sourceModeButtons = Array.from(document.querySelectorAll('[data-source-mode]'));
@@ -278,7 +281,7 @@ function syncThemeControls(resolvedTheme = getResolvedTheme()) {
 function refreshVisibleChartsForTheme() {
   if (!chartsToggleBtn || chartsToggleBtn.disabled || !chartsVisible) return;
   if (!currentBatchInput && !getActiveAnalysisFilePath()) return;
-  fetchChartsData();
+  void fetchChartsData();
 }
 
 function applyThemePreference({ persist = false } = {}) {
@@ -477,7 +480,7 @@ function setResultView(view, { persist = true } = {}) {
   }
 
   if (nextView === 'charts') {
-    fetchChartsData();
+    void fetchChartsData();
   }
 
   if (persist) persistWorkspaceState();
@@ -850,7 +853,7 @@ function createCloudManagerRunRecord(base = {}) {
 function renderCloudManagerHistoryFilters() {
   if (!cmHistoryEnvironmentFilter) return;
   const history = readCloudManagerHistory();
-  const values = [...new Set(history.map((entry) => `${getCloudManagerEnvironmentLabel(entry)}::${entry.environmentId || ''}`))].sort();
+  const values = [...new Set(history.map((entry) => `${getCloudManagerEnvironmentLabel(entry)}::${entry.environmentId || ''}`))].sort(compareStrings);
   const current = cloudManagerHistoryFilters.environment;
   cmHistoryEnvironmentFilter.innerHTML = '<option value="">All environments</option>';
   values.forEach((value) => {
@@ -1667,7 +1670,7 @@ function renderLocalDownloadsList() {
         dateGroups[date].push(file);
       });
 
-      const sortedDates = Object.keys(dateGroups).sort().reverse();
+      const sortedDates = Object.keys(dateGroups).sort(compareStrings).reverse();
 
       html += `
         <div class="cm-tier-subgroup">
@@ -1911,7 +1914,7 @@ function setSourceMode(mode, { persist = true } = {}) {
     updateCloudManagerCacheStatus();
     updateCloudManagerActionState();
     renderCloudManagerHistory();
-    ensureCloudManagerProgramsLoaded();
+    void ensureCloudManagerProgramsLoaded();
   }
 
   updateWorkspaceChrome();
@@ -3463,7 +3466,7 @@ async function handleAnalysisComplete(data, context = {}) {
   // Populate filters based on log type
   if (currentLogType === 'error') {
     // Error log filters
-    const categories = data.results ? [...new Set(data.results.map(r => r.category || 'Other'))].sort() : [];
+    const categories = data.results ? [...new Set(data.results.map(r => r.category || 'Other'))].sort(compareStrings) : [];
     if (categoryFilter) {
       categoryFilter.innerHTML = '<option value="">All Categories</option>';
       categories.forEach(c => {
@@ -3736,7 +3739,7 @@ function renderCharts(timeline, loggerDist, hourlyHeatmap, threadDist) {
     }
   };
   const ctx1 = document.getElementById('timelineChart').getContext('2d');
-  const dates = Object.keys(timeline).sort();
+  const dates = Object.keys(timeline).sort(compareStrings);
   const errors = dates.map(d => timeline[d].ERROR || 0);
   const warnings = dates.map(d => timeline[d].WARN || 0);
 
@@ -4278,7 +4281,7 @@ function scheduleErrorFilterRefresh() {
   if (currentLogType !== 'error') return;
   clearTimeout(errorFilterRefreshTimer);
   errorFilterRefreshTimer = setTimeout(() => {
-    refreshErrorFilterOptions();
+    void refreshErrorFilterOptions();
   }, 120);
 }
 
@@ -4296,13 +4299,11 @@ function highlightText(text, searchTerm, isRegex = false) {
   if (!searchTerm || !text) return escapeHtml(text || '');
   const escaped = escapeHtml(text);
   try {
-    if (isRegex) {
-      const regex = new RegExp(`(${escapeRegex(searchTerm)})`, 'gi');
-      return escaped.replace(regex, '<mark>$1</mark>');
-    } else {
-      const regex = new RegExp(`(${escapeRegex(searchTerm)})`, 'gi');
-      return escaped.replace(regex, '<mark>$1</mark>');
-    }
+    // Both branches used to build the same escaped pattern, so a regex search
+    // was highlighted literally (Sonar S3923). A regex term is used as typed.
+    const source = isRegex ? searchTerm : escapeRegex(searchTerm);
+    const regex = new RegExp(`(${source})`, 'gi');
+    return escaped.replace(regex, '<mark>$1</mark>');
   } catch {
     return escaped;
   }
@@ -4486,12 +4487,12 @@ function applyRawEventFilters() {
   }
 
   if (currentAnalysisMode === 'batch' && currentBatchInput) {
-    fetchRawEvents(1);
+    void fetchRawEvents(1);
     return;
   }
 
-  fetchRawEvents(1);
-  if (chartsVisible) fetchChartsData();
+  void fetchRawEvents(1);
+  if (chartsVisible) void fetchChartsData();
 }
 
 applyFiltersBtn.addEventListener('click', applyRawEventFilters);
@@ -4767,7 +4768,7 @@ function handleTailSocketMessage(data) {
       activeTailSource = '';
       setCloudManagerTailStatus('Cloud Manager live tail stopped.');
       renderCloudManagerTailPanel();
-      refreshCloudManagerCommandPreview('download');
+      void refreshCloudManagerCommandPreview('download');
     }
     if (tailStatus) {
       tailStatus.textContent = 'Tail stopped';
@@ -4803,7 +4804,7 @@ function openTailSocket(onOpen) {
       activeTailSource = '';
       cloudManagerTailSession = null;
       setCloudManagerTailStatus('Cloud Manager live tail disconnected.');
-      refreshCloudManagerCommandPreview('download');
+      void refreshCloudManagerCommandPreview('download');
     }
     updateTailControls();
     hideTailPanel();
@@ -4848,7 +4849,7 @@ function startCloudManagerTail() {
   activeTailSource = 'cloudmanager';
   setCloudManagerTailStatus('Starting Cloud Manager live tail...');
   renderCloudManagerTailPanel();
-  refreshCloudManagerCommandPreview('tail');
+  void refreshCloudManagerCommandPreview('tail');
   updateWorkspaceChrome();
   updateWorkspaceSummary();
 
@@ -5218,7 +5219,7 @@ function renderRawEvents(events, total, page, perPage, logType = 'error') {
 }
 
 function changeRawEventsPage(page) {
-  fetchRawEvents(page, { scrollToTop: true });
+  void fetchRawEvents(page, { scrollToTop: true });
 }
 
 function changeRawEventsPerPage(nextValue) {
@@ -5226,7 +5227,7 @@ function changeRawEventsPerPage(nextValue) {
   if (!RAW_EVENTS_PAGE_SIZE_OPTIONS.has(parsed) || parsed === rawEventsPerPage) return;
   rawEventsPerPage = parsed;
   localStorage.setItem(RAW_EVENTS_PAGE_SIZE_STORAGE_KEY, String(parsed));
-  fetchRawEvents(1, { scrollToTop: true });
+  void fetchRawEvents(1, { scrollToTop: true });
 }
 
 function formatStackTrace(trace) {
@@ -5586,7 +5587,7 @@ window.copyEventJson = (btn, index) => {
   const event = btn.closest('.raw-event');
   const jsonView = event.querySelector('.json-view');
   if (jsonView) {
-    navigator.clipboard.writeText(jsonView.textContent).then(() => {
+    void navigator.clipboard.writeText(jsonView.textContent).then(() => {
       btn.textContent = 'Copied!';
       setTimeout(() => btn.textContent = 'Copy JSON', 1500);
     });
@@ -5631,7 +5632,7 @@ document.querySelectorAll('.level-chip').forEach(chip => {
     filters.level = rawEventsLevel;
     filterTailEntries();
     if (!activeTailSource) {
-      fetchRawEvents(1);
+      void fetchRawEvents(1);
     }
   });
 });
@@ -5647,7 +5648,7 @@ rawSearchBtn.addEventListener('click', () => {
   if (currentAnalysisMode === 'batch' && currentBatchInput) {
     applyRawEventFilters();
   } else {
-    fetchRawEvents(1);
+    void fetchRawEvents(1);
   }
 });
 rawSearchInput.addEventListener('keydown', (e) => {
@@ -5660,7 +5661,7 @@ rawSearchInput.addEventListener('keydown', (e) => {
   if (currentAnalysisMode === 'batch' && currentBatchInput) {
     applyRawEventFilters();
   } else {
-    fetchRawEvents(1);
+    void fetchRawEvents(1);
   }
 });
 
@@ -5941,8 +5942,8 @@ updateCloudManagerHintState();
 renderCloudManagerLogOptions();
 renderCloudManagerTailPanel();
 setSourceMode(currentSourceMode, { persist: false });
-refreshCloudManagerCommandPreview();
-updateCloudManagerActionState();
+void refreshCloudManagerCommandPreview();
+void updateCloudManagerActionState();
 updateTailControls();
 syncCloudManagerWorkspace();
 setResultView(currentResultView || 'events', { persist: false });
@@ -6365,7 +6366,7 @@ function filterTailEntries() {
   const entries = tailFeed.querySelectorAll('.tail-entry');
   let visibleCount = 0;
   entries.forEach(entryEl => {
-    const index = parseInt(entryEl.dataset.index, 10);
+    const index = Number.parseInt(entryEl.dataset.index, 10);
     const entry = tailEntries.find(e => e._index === index);
     if (entry && checkTailEntryShouldShow(entry)) {
       entryEl.classList.remove('filtered-out');
@@ -6419,7 +6420,7 @@ function scrollTailToTop() {
 
 function exportTailBuffer(format) {
   const entriesToExport = Array.from(tailFeed.querySelectorAll('.tail-entry:not(.filtered-out)')).map(el => {
-    const index = parseInt(el.dataset.index, 10);
+    const index = Number.parseInt(el.dataset.index, 10);
     return tailEntries.find(e => e._index === index);
   }).filter(Boolean);
 
@@ -6441,7 +6442,7 @@ function exportTailBuffer(format) {
 function copyTailEntry(index) {
   const entry = tailEntries.find(e => e._index === index);
   if (entry) {
-    navigator.clipboard.writeText(JSON.stringify(entry, null, 2)).then(() => {
+    void navigator.clipboard.writeText(JSON.stringify(entry, null, 2)).then(() => {
       showToast('Copied to clipboard', 'success');
     });
   }

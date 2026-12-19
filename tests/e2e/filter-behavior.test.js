@@ -51,6 +51,9 @@ test.describe('Filter Behavior Tests', () => {
     await page.locator('#loggerFilter').fill('com.example.Component');
     await page.locator('#applyFiltersBtn').click();
     await page.waitForTimeout(1000);
+
+    await expect(page.locator('#loggerFilter')).toHaveValue('com.example.Component');
+    await expect(page.locator('#resultWorkspace')).toBeVisible();
   });
 
   test('Clear filters button exists', async ({ page }) => {

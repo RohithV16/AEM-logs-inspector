@@ -3,6 +3,18 @@
   "version": "1.0.0",
   "description": "AEM Log Analyzer - CLI and Dashboard for analyzing Adobe Experience Manager logs",
   "main": "src/index.js",
+  "bin": {
+    "aem-log-analyzer": "src/index.js"
+  },
+  "files": [
+    "src",
+    "public",
+    "README.md",
+    "LOG-TYPES.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/RohithV16/AEM-logs-inspector"

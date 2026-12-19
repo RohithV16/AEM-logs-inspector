@@ -97,15 +97,17 @@ function createMultiErrorRouter() {
   const router = express.Router();
 
   router.post('/analyze/batch', async (req, res) => {
-    const { input, filters } = req.body;
+    const { input } = req.body;
 
     try {
       if (!input) {
         throw new Error('Please provide two or more log paths.');
       }
 
-      assertParsableDateBounds(req.body);
-      const result = await analyzeLogBatch(input, filters || {});
+      /* The same normaliser the filter routes use: this route accepted the
+         documented filter vocabulary and silently analysed every row. */
+      const filters = buildBatchFiltersFromBody(req.body);
+      const result = await analyzeLogBatch(input, filters);
       sendBatchAnalyzeResponse(res, result);
     } catch (error) {
       res.json({ success: false, error: sanitizeErrorMessage(error.message) });
@@ -144,15 +146,15 @@ function createMultiErrorRouter() {
   });
 
   router.post('/analyze/multi-error', async (req, res) => {
-    const { input, filters } = req.body;
+    const { input } = req.body;
 
     try {
       if (!input) {
         throw new Error('Please provide two or more error log paths.');
       }
 
-      assertParsableDateBounds(req.body);
-      const result = await analyzeMultiError(input, filters || {});
+      const filters = buildBatchFiltersFromBody(req.body);
+      const result = await analyzeMultiError(input, filters);
       sendBatchAnalyzeResponse(res, result);
     } catch (error) {
       res.json({ success: false, error: sanitizeErrorMessage(error.message) });

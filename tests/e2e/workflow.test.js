@@ -34,6 +34,10 @@ test.describe('Workflow Tests - Multi-file, Export & Filtering', () => {
     await page.locator('#analyzeBtn').click();
 
     await awaitAnalysisComplete(page, { timeout: 45000 });
+
+    // Both paths stay in the input and the workspace renders the result.
+    await expect(page.locator('#filePath')).toHaveValue(new RegExp(file2.filePath.split('/').pop()));
+    await expect(page.locator('#resultWorkspace')).toBeVisible();
   });
 
   test('Export CSV API returns valid CSV', async ({ page }) => {
@@ -99,5 +103,15 @@ test.describe('Workflow Tests - Multi-file, Export & Filtering', () => {
     await page.locator('#loggerFilter').fill('com.example.Component');
     await page.locator('#applyFiltersBtn').click();
     await page.waitForTimeout(1000);
+
+    await expect(page.locator('#loggerFilter')).toHaveValue('com.example.Component');
+
+    // The dashboard's own filter call must agree with what it displays.
+    const response = await page.request.post('http://localhost:3000/api/filter', {
+      data: { filePath: fixture.filePath, filters: { logger: 'com.example.Component' } }
+    });
+    expect(response.ok()).toBeTruthy();
+    const filtered = await response.json();
+    expect(filtered.summary.totalErrors).toBeLessThanOrEqual(20);
   });
 });

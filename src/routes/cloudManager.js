@@ -10,8 +10,7 @@ const {
   downloadLogs,
   describeDownloadedFiles,
   getCloudManagerCacheRoot,
-  getCloudManagerCacheView,
-  validateOutputDirectory
+  getCloudManagerCacheView
 } = require('../services/cloudManagerService');
 const { sanitizeErrorMessage } = require('../utils/files');
 
@@ -103,7 +102,7 @@ function createCloudManagerRouter() {
       const { execFile } = require('child_process');
       await new Promise((resolve, reject) => {
         execFile('aio', ['cloudmanager:list-programs', '--json'], { maxBuffer: 1024 * 1024 }, (error) => {
-          if (error) reject(error);
+          if (error) reject(error instanceof Error ? error : new Error(String(error)));
           else resolve();
         });
       });
@@ -119,15 +118,6 @@ function createCloudManagerRouter() {
         return;
       }
       res.json({ success: false, authenticated: false, error: 'Cloud Manager CLI check failed.' });
-    }
-  });
-
-  router.post('/cloudmanager/validate-output-directory', async (_req, res) => {
-    try {
-      const cacheRoot = getCloudManagerCacheRoot();
-      res.json({ success: true, resolved: validateOutputDirectory(cacheRoot), cacheRoot });
-    } catch (error) {
-      res.json({ success: false, error: sanitizeErrorMessage(error.message) });
     }
   });
 

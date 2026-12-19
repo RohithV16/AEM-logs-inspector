@@ -172,4 +172,7 @@ async function runTests() {
   }
 }
 
-runTests();
+runTests().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

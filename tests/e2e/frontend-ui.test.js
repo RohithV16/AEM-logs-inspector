@@ -184,10 +184,13 @@ test.describe('AEM Log Inspector - Frontend UI Tests', () => {
   test.skip('14. Pagination navigation works (next/prev)', async ({ page }) => {
     // Skipped - requires more investigation into pagination loading
     // The pagination element exists but content loads asynchronously
+    await expect(page.locator('#paginationInfo')).toHaveCount(1);
   });
 
-  test.skip('15. Toast notifications appear on errors', async ({ page }) => {
-    // Skipped - requires more investigation into toast rendering timing
+  test('15. Toast notifications appear on errors', async ({ page }) => {
+    await page.locator('#filePath').fill('/nonexistent/definitely-not-a-log.log');
+    await page.locator('#analyzeBtn').click();
+    await expect(page.locator('#toastContainer .toast')).toBeVisible({ timeout: 15000 });
   });
 });
 
@@ -213,6 +216,7 @@ test.describe('AEM Log Inspector - Export & Download Tests', () => {
 
     await page.locator('#chartsToggleBtn').click();
     await awaitFilterApply(page);
+    await expect(page.locator('#timelineChart')).toBeVisible();
 
     const canvas = page.locator('canvas#timelineChart');
     await expect(canvas).toBeVisible();
@@ -310,6 +314,8 @@ test.describe('AEM Log Inspector - Export & Download Tests', () => {
       await zoomOut.click();
       await page.waitForTimeout(300);
     }
+
+    await expect(page.locator('#timelineChart')).toBeVisible();
   });
 });
 

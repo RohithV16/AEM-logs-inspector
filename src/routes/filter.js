@@ -9,18 +9,21 @@ const {
   createDispatcherLogStream,
   createHttpdErrorLogStream
 } = require('../parser');
-const { buildEntryFilter, buildRequestFilter, buildCDNFilter } = require('../services/errorLogService');
+const { buildEntryFilter } = require('../services/errorLogService');
 const { buildRequestFilter: buildRequestFilterSvc } = require('../services/requestLogService');
 const { buildCDNFilter: buildCDNFilterSvc } = require('../services/cdnLogService');
 const { buildDispatcherFilter, analyzeDispatcherLogFromStream } = require('../services/dispatcherLogService');
 const { buildHttpdErrorFilter, analyzeHttpdErrorLogFromStream } = require('../services/httpdErrorLogService');
 const { analyzeEntries, getSummaryFromEntries, getTimelineData, filterAndAnalyzeStream, buildErrorFilterStats, getTrendComparison } = require('../analyzer');
 const { getHourBucket } = require('../services/correlationService');
+const { nearestRank } = require('../utils/stats');
+const { normalizeFilterAliases } = require('../utils/filterAliases');
 const { validateFilePath, sanitizeErrorMessage, shouldUseStream } = require('../utils/files');
 const { MAX_FILE_SIZE } = require('../utils/constants');
 const { isSafeRegex } = require('../utils/regex');
 const { assertParsableNumericFilters } = require('../utils/filters');
 const { parseTimestampAsUtc } = require('../utils/dates');
+const { compareStrings } = require('../utils/sort');
 
 /* A bound that is present but unparseable must fail loudly: silently dropping
    it returned the whole file while reporting success. Only startDate/endDate
@@ -43,25 +46,6 @@ function assertParsableDateBound(value, label) {
    success:true while the sibling endpoints returned the filtered set. Normalise
    once here, before any branch runs, so an absent canonical key is filled from
    its alias; an explicitly supplied canonical value (even an empty one) wins. */
-function normalizeFilterAliases(filters) {
-  if (!filters || typeof filters !== 'object') return filters;
-  const isBlank = (value) => value === undefined || value === null || String(value).trim() === '';
-  const normalized = { ...filters };
-  const aliasPairs = [
-    ['status', 'httpStatus'],
-    ['minTime', 'minResponseTime'],
-    ['maxTime', 'maxResponseTime'],
-    ['cache', 'cacheStatus'],
-    ['country', 'clientCountry']
-  ];
-  for (const [canonical, alias] of aliasPairs) {
-    if (isBlank(normalized[canonical]) && !isBlank(normalized[alias])) {
-      normalized[canonical] = normalized[alias];
-    }
-  }
-  return normalized;
-}
-
 async function* applyFilterToStream(inputStream, filterFn) {
   for await (const entry of inputStream) {
     if (filterFn(entry)) {
@@ -193,11 +177,6 @@ function createFilterRouter() {
         // Same definition as requestLogService so the filtered view and the full
         // analysis of one file agree; no samples means "not measured" (null),
         // not a measured 0 ms.
-        const nearestRank = (sorted, p) => {
-          if (!sorted.length) return null;
-          const rank = Math.ceil(p * sorted.length) - 1;
-          return sorted[Math.min(Math.max(rank, 0), sorted.length - 1)];
-        };
         const avgResponseTime = responseTimes.length > 0
           ? Math.round(totalResponseTime / responseTimes.length)
           : null;
@@ -343,7 +322,7 @@ function createFilterRouter() {
           httpMethods,
           packageThreads: filtered.packageThreads,
           packageExceptions: filtered.packageExceptions,
-          categories: Object.keys(filtered.categories || {}).sort()
+          categories: Object.keys(filtered.categories || {}).sort(compareStrings)
         });
       } else {
         /* For smaller files: load all entries into memory for faster filtering */
@@ -362,7 +341,7 @@ function createFilterRouter() {
           /* Bounds were validated once at the route entry, before the log type
              or file size chose a branch. */
           const filter = buildEntryFilter(filters);
-          entries = entries.filter(filter);
+          entries = entries.filter(entry => filter(entry));
         }
 
         const stats = buildErrorFilterStats(entries);
@@ -377,7 +356,7 @@ function createFilterRouter() {
         const httpMethods = stats.httpMethods || {};
         const packageThreads = stats.packageThreads;
         const packageExceptions = stats.packageExceptions;
-        const categories = Object.keys(stats.categories).sort();
+        const categories = Object.keys(stats.categories).sort(compareStrings);
         const hourlyHeatmap = stats.hourlyHeatmap;
         return res.json({
           success: true,

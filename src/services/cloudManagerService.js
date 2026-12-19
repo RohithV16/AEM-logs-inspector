@@ -21,6 +21,18 @@ const DATE_TOKEN_PATTERN = /(\d{4}[-_]\d{2}[-_]\d{2}|\d{2}[-_]\d{2}[-_]\d{4})/;
 const CLOUD_MANAGER_CACHE_ROOT = path.join(os.homedir(), '.aem-logs');
 const CLOUD_MANAGER_CACHE_INDEX = 'index.json';
 
+/* Rejections carry the CLI's own stdout/stderr, but a plain object is not an
+   Error: `catch (e) { e.message }` lost the text and stack analysis (Sonar
+   S6671). Wrap the same fields in an Error so both shapes keep working. */
+function createAioFailure(fields = {}) {
+  const detail = fields.stderr || fields.stdout || (fields.error && fields.error.message) || 'aio command failed';
+  const failure = new Error(String(detail));
+  failure.error = fields.error;
+  failure.stdout = fields.stdout || '';
+  failure.stderr = fields.stderr || '';
+  return failure;
+}
+
 function execAioRawCommand(args) {
   if (process.env.MOCK_AIO === 'true' && !process.env.JEST_WORKER_ID) {
     return mockAioExecution(args);
@@ -29,11 +41,11 @@ function execAioRawCommand(args) {
   return new Promise((resolve, reject) => {
     execFile(AIO_BINARY, args, { maxBuffer: 20 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
-        reject({
+        reject(createAioFailure({
           error,
           stdout: String(stdout || '').trim(),
           stderr: String(stderr || '').trim()
-        });
+        }));
         return;
       }
 
@@ -108,19 +120,19 @@ function mockAioExecution(args) {
         stderr: ''
       });
     } catch (err) {
-      return Promise.reject({
+      return Promise.reject(createAioFailure({
         error: err,
         stdout: '',
         stderr: `Failed to create mock log file: ${err.message}`
-      });
+      }));
     }
   }
 
-  return Promise.reject({
+  return Promise.reject(createAioFailure({
     error: { code: 'MOCK_UNSUPPORTED' },
     stdout: '',
     stderr: `Mocking for command "aio ${command}" is not implemented.`
-  });
+  }));
 }
 
 
