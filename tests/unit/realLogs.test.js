@@ -126,7 +126,7 @@ describe('Log Type Detection Functions', () => {
   });
 
   test('detectLogTypeFromLine identifies error log', () => {
-    const content = '04.04.2026 00:00:00.004 [cm-p167805-e1796674] *INFO*';
+    const content = '04.04.2026 00:00:00.004 [cm-p12345-e67890] *INFO*';
     const logType = detectLogTypeFromLine(content);
     expect(logType).toBeTruthy();
   });

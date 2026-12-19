@@ -3,6 +3,9 @@
 // Allowed file extensions for log analysis
 // .gz included for compressed AEM log archives
 const ALLOWED_LOG_EXTENSIONS = ['.log', '.txt', '.gz'];
+// Archives are accepted for analysis but never parsed directly: their entries are
+// extracted and validated one by one (see utils/archive.js).
+const ALLOWED_ARCHIVE_EXTENSIONS = ['.zip'];
 
 // Maximum file size for path-mode analysis (5GB)
 // Large files should use streaming to prevent memory exhaustion
@@ -29,6 +32,7 @@ const PORT = 3000;
 
 module.exports = {
   ALLOWED_LOG_EXTENSIONS,
+  ALLOWED_ARCHIVE_EXTENSIONS,
   MAX_FILE_SIZE,
   STREAM_THRESHOLD,
   MAX_REGEX_LENGTH,

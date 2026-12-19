@@ -3,7 +3,7 @@ const os = require('os');
 const path = require('path');
 
 const { createLogStream, createRequestLogStream, createCDNLogStream } = require('../../src/parser');
-const { watchLogFile } = require('../../src/tailer');
+const { watchLogFile, normalizeTailEntry } = require('../../src/tailer');
 
 describe('parser - streaming log creation', () => {
   let tempDir;
@@ -183,5 +183,62 @@ describe('tailer - watchLogFile', () => {
 
     fs.writeFileSync(tempFile, 'truncated');
     controller.close();
+  });
+});
+
+describe('tailer - normalizeTailEntry', () => {
+  test('returns null for empty line', () => {
+    expect(normalizeTailEntry('')).toBeNull();
+    expect(normalizeTailEntry('   ')).toBeNull();
+    expect(normalizeTailEntry(null)).toBeNull();
+  });
+
+  test('normalizes dispatcher log line', () => {
+    const line = '[Sun Mar 29 14:30:15 2026] [D] [pid 1234 (tid 5678)] Filter /content/site.html: ALLOW';
+    const entry = normalizeTailEntry(line);
+
+    expect(entry).not.toBeNull();
+    expect(entry.parsed).toBe(true);
+    expect(entry.logType).toBe('dispatcher');
+    expect(entry.level).toBe('DEBUG');
+    expect(entry.action).toBe('ALLOW');
+    expect(entry.filterPath).toBe('/content/site.html');
+    expect(entry.rawLine).toBe(line);
+    expect(entry.message).toContain('Filter /content/site.html: ALLOW');
+  });
+
+  test('normalizes httpd error log line', () => {
+    const line = '[Fri Mar 29 14:30:15.123456 2026] [proxy:error] [pid 1234:tid 5678] [client 192.168.1.1:52123] AH00898: DNS lookup failure for backend.example.com';
+    const entry = normalizeTailEntry(line);
+
+    expect(entry).not.toBeNull();
+    expect(entry.parsed).toBe(true);
+    expect(entry.logType).toBe('httpderror');
+    expect(entry.module).toBe('proxy');
+    expect(entry.level).toBe('error');
+    expect(entry.errorCode).toBe('AH00898');
+    expect(entry.clientIp).toBe('192.168.1.1');
+    expect(entry.message).toBe('DNS lookup failure for backend.example.com');
+    expect(entry.rawLine).toBe(line);
+  });
+
+  test('sets fallback message when parsed.message is not set', () => {
+    const line = '192.168.1.1 - - [29/Mar/2026:14:30:15 +0000] "GET /content/page.html HTTP/1.1" 200 4520 "-" "Mozilla/5.0"';
+    const entry = normalizeTailEntry(line);
+
+    expect(entry).not.toBeNull();
+    expect(entry.parsed).toBe(true);
+    expect(entry.logType).toBe('access');
+    expect(entry.message).toBe('GET /content/page.html 200');
+  });
+
+  test('returns unparsed entry for unknown line format', () => {
+    const line = 'some random log message that does not match any format';
+    const entry = normalizeTailEntry(line);
+
+    expect(entry).not.toBeNull();
+    expect(entry.parsed).toBe(false);
+    expect(entry.message).toBe(line);
+    expect(entry.rawLine).toBe(line);
   });
 });

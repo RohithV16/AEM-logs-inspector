@@ -69,9 +69,12 @@ jobs:
           retention-days: 30
 
   # ── 3. E2E tests (sharded) ────────────────────────────────────────────────
+  # Pinned, not ubuntu-latest: Playwright 1.59 has no chromium build for
+  # ubuntu26.04-x64, which ubuntu-latest now resolves to ("Playwright does not
+  # support chromium on ubuntu26.04-x64"). Move the pin forward with Playwright.
   e2e-tests:
     name: E2E (shard ${{ matrix.shard }}/${{ strategy.job-total }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
 
     strategy:
@@ -124,7 +127,7 @@ jobs:
   # ── 4. Merge sharded E2E reports ──────────────────────────────────────────
   e2e-report:
     name: Merge E2E Reports
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: e2e-tests
     if: always()
 

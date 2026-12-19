@@ -4,12 +4,16 @@ const { categorizeError } = require('./categorizer');
 const fs = require('fs');
 
 const { normalizeMessage, groupEntries, groupEntriesStream, getSummaryFromEntries, getSummaryStream } = require('./grouper');
+const { hasExplicitTimezone } = require('./utils/dates');
 const { exportToCSV, exportToJSON, generatePDFSummary } = require('./exporter');
 const errorLogService = require('./services/errorLogService');
 const { extractExceptionNames } = errorLogService;
 const requestLogService = require('./services/requestLogService');
 const cdnLogService = require('./services/cdnLogService');
+const dispatcherLogService = require('./services/dispatcherLogService');
+const httpdErrorLogService = require('./services/httpdErrorLogService');
 const { isSafeRegex } = require('./utils/regex');
+const { getHourBucket } = require('./services/correlationService');
 
 /**
  * Analyzes AEM error log file - shorthand for parse + group workflow
@@ -192,23 +196,24 @@ function collectErrorFilterStats(stats, entry) {
   }
 
   if (entry.timestamp) {
-    // Safely extract the hour bucket key based on timestamp format
-    let hour = entry.timestamp.substring(0, 13);
-    if (entry.timestamp.includes('/') && entry.timestamp.includes(':')) {
-      // Request log (CLF): DD/Mon/YYYY:HH:mm:ss -> DD/Mon/YYYY:HH
-      hour = entry.timestamp.substring(0, 14);
-    }
-    if (!stats.timeline[hour]) stats.timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
-    stats.timeline[hour].total++;
-    if (entry.level === 'ERROR') stats.timeline[hour].ERROR++;
-    if (entry.level === 'WARN') stats.timeline[hour].WARN++;
+    /* Canonical hourly axis, shared with the request/access/CDN paths and the
+       batch pipeline. Slicing the raw line keyed the AEM dialect "05.04.2026 00"
+       and ISO "2026-03-29T00", so an error log's trend and heatmap could not be
+       lined up with the same instant in any other log type. */
+    const hour = getHourBucket(entry.timestamp);
+    if (hour) {
+      if (!stats.timeline[hour]) stats.timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
+      stats.timeline[hour].total++;
+      if (entry.level === 'ERROR') stats.timeline[hour].ERROR++;
+      if (entry.level === 'WARN') stats.timeline[hour].WARN++;
 
-    const date = entry.timestamp.substring(0, 10);
-    const hourNumber = parseInt(entry.timestamp.substring(11, 13), 10);
-    stats.hourlyHeatmap.days.add(date);
-    if (!stats.hourlyHeatmap.heatmap[hourNumber]) stats.hourlyHeatmap.heatmap[hourNumber] = {};
-    if (!stats.hourlyHeatmap.heatmap[hourNumber][date]) stats.hourlyHeatmap.heatmap[hourNumber][date] = 0;
-    stats.hourlyHeatmap.heatmap[hourNumber][date]++;
+      const date = hour.slice(0, 10);
+      const hourNumber = Number(hour.slice(-2));
+      stats.hourlyHeatmap.days.add(date);
+      if (!stats.hourlyHeatmap.heatmap[hourNumber]) stats.hourlyHeatmap.heatmap[hourNumber] = {};
+      if (!stats.hourlyHeatmap.heatmap[hourNumber][date]) stats.hourlyHeatmap.heatmap[hourNumber][date] = 0;
+      stats.hourlyHeatmap.heatmap[hourNumber][date]++;
+    }
   }
 }
 
@@ -260,7 +265,8 @@ function getTimelineData(entries) {
   
   for (const entry of entries) {
     if (entry.timestamp) {
-      const hour = entry.timestamp.substring(0, 13);
+      const hour = getHourBucket(entry.timestamp);
+      if (!hour) continue;
       if (!timeline[hour]) timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
       timeline[hour].total++;
       if (entry.level === 'ERROR') timeline[hour].ERROR++;
@@ -332,7 +338,8 @@ async function getTimelineDataStream(stream) {
   
   for await (const entry of stream) {
     if (entry.timestamp) {
-      const hour = entry.timestamp.substring(0, 13);
+      const hour = getHourBucket(entry.timestamp);
+      if (!hour) continue;
       if (!timeline[hour]) timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
       timeline[hour].total++;
       if (entry.level === 'ERROR') timeline[hour].ERROR++;
@@ -451,15 +458,20 @@ function getHourlyHeatmap(entries) {
   const days = new Set();
   
   for (const entry of entries) {
-    if (entry.timestamp) {
-      const date = entry.timestamp.substring(0, 10);
-      const hour = parseInt(entry.timestamp.substring(11, 13));
-      days.add(date);
-      
-      if (!heatmap[hour]) heatmap[hour] = {};
-      if (!heatmap[hour][date]) heatmap[hour][date] = 0;
-      heatmap[hour][date]++;
-    }
+    if (!entry.timestamp) continue;
+    /* Same canonical axis as collectErrorFilterStats/timeline: the raw slice
+       gave days "05.04.2026" (AEM) and "29/Mar/202" (CLF), and hour NaN for
+       anything that is not ISO, so the heatmap could not be joined with any
+       other view of the same data. */
+    const hour = getHourBucket(entry.timestamp);
+    if (!hour) continue;
+    const date = hour.slice(0, 10);
+    const hourNumber = Number(hour.slice(-2));
+    days.add(date);
+
+    if (!heatmap[hourNumber]) heatmap[hourNumber] = {};
+    if (!heatmap[hourNumber][date]) heatmap[hourNumber][date] = 0;
+    heatmap[hourNumber][date]++;
   }
   
   return { heatmap, days: Array.from(days).sort() };
@@ -491,36 +503,66 @@ function getThreadDistribution(entries) {
  * @param {number} days - Number of days to analyze (default 7)
  * @returns {Object} {trend: daily counts, totalErrors, totalWarnings}
  */
+/**
+ * Parses a log timestamp into a Date for the trend comparison.
+ * AEM error logs use DD.MM.YYYY; comparing those strings lexicographically
+ * against an ISO cutoff dropped every entry, and bucketing by
+ * `timestamp.substring(0,10)` produced "05.04.2026" keys (issue #23).
+ * @param {string} value
+ * @returns {Date|null} null when the format is not recognised
+ */
+function parseTrendTimestamp(value) {
+  if (!value) return null;
+  const text = String(value).trim();
+
+  const aem = text.match(/^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?/);
+  if (aem) {
+    const ms = (aem[7] || '000').padEnd(3, '0');
+    return new Date(`${aem[3]}-${aem[2]}-${aem[1]}T${aem[4]}:${aem[5]}:${aem[6]}.${ms}Z`);
+  }
+
+  const normalized = text.includes('T') && !hasExplicitTimezone(text)
+    ? `${text}Z`
+    : text;
+  const parsed = new Date(normalized);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 async function getTrendComparison(filePath, days = 7) {
   const stream = createLogStream(filePath);
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - days);
-  const cutoffStr = cutoff.toISOString().substring(0, 10);
-  
+  const cutoffTime = cutoff.getTime();
+
   const daily = {};
   let totalErrors = 0;
   let totalWarnings = 0;
-  
+
   for await (const entry of stream) {
-    // Only count entries within the time window
-    if (entry.timestamp && entry.timestamp >= cutoffStr) {
-      const date = entry.timestamp.substring(0, 10);
-      if (!daily[date]) daily[date] = { errors: 0, warnings: 0 };
-      
-      if (entry.level === 'ERROR') {
-        daily[date].errors++;
-        totalErrors++;
-      } else if (entry.level === 'WARN') {
-        daily[date].warnings++;
-        totalWarnings++;
-      }
+    // Compare parsed Dates: entries whose timestamp cannot be parsed are kept
+    // (the previous behaviour), everything else must be inside the window.
+    const entryDate = parseTrendTimestamp(entry.timestamp);
+    if (entryDate && entryDate.getTime() < cutoffTime) continue;
+
+    const date = entryDate
+      ? entryDate.toISOString().slice(0, 10)
+      : String(entry.timestamp || '').slice(0, 10);
+    if (!date) continue;
+    if (!daily[date]) daily[date] = { errors: 0, warnings: 0 };
+
+    if (entry.level === 'ERROR') {
+      daily[date].errors++;
+      totalErrors++;
+    } else if (entry.level === 'WARN') {
+      daily[date].warnings++;
+      totalWarnings++;
     }
   }
-  
+
   const trend = Object.entries(daily)
     .map(([date, data]) => ({ date, ...data }))
     .sort((a, b) => a.date.localeCompare(b.date));
-  
+
   return { trend, totalErrors, totalWarnings };
 }
 
@@ -542,6 +584,12 @@ const extractCDNPage = cdnLogService.extractCDNPage;
 const countAndExtractCDNEntries = cdnLogService.countAndExtractCDNEntries;
 const analyzeRequestLog = requestLogService.analyzeRequestLog;
 const analyzeCDNLog = cdnLogService.analyzeCDNLog;
+const analyzeDispatcherLog = dispatcherLogService.analyzeDispatcherLog;
+const buildDispatcherFilter = dispatcherLogService.buildDispatcherFilter;
+const countAndExtractDispatcherEntries = dispatcherLogService.countAndExtractDispatcherEntries;
+const analyzeHttpdErrorLog = httpdErrorLogService.analyzeHttpdErrorLog;
+const buildHttpdErrorFilter = httpdErrorLogService.buildHttpdErrorFilter;
+const countAndExtractHttpdErrorEntries = httpdErrorLogService.countAndExtractHttpdErrorEntries;
 
 /**
  * AEM Log Analyzer Module
@@ -591,5 +639,11 @@ module.exports = {
   countAndExtractCDNEntries,
   analyzeRequestLog,
   analyzeCDNLog,
+  analyzeDispatcherLog,
+  analyzeHttpdErrorLog,
+  buildDispatcherFilter,
+  buildHttpdErrorFilter,
+  countAndExtractDispatcherEntries,
+  countAndExtractHttpdErrorEntries,
   detectLogType
 };

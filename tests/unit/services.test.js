@@ -2,6 +2,7 @@ const { categorizeError } = require('../../src/categorizer');
 const { analyzeAllInOnePass, buildEntryFilter, extractExceptionNames } = require('../../src/services/errorLogService');
 const requestLogService = require('../../src/services/requestLogService');
 const cdnLogService = require('../../src/services/cdnLogService');
+const { analyzeResolvedLogFile, buildAnalysisResponse } = require('../../src/services/logAnalysisService');
 const { clearCache } = require('../../src/utils/analysisCache');
 
 describe('categorizer - categorizeError', () => {
@@ -506,5 +507,140 @@ describe('cdnLogService - Filter Functions', () => {
     const result = await countAndExtractCDNEntries(tempCDNLog, { pop: 'DFW' }, 1, 10);
     expect(result.entries.length).toBe(2);
     expect(result.total).toBe(2);
+  });
+});
+
+describe('logAnalysisService - Dispatcher and HTTPD Error Integration', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+
+  let tempDir;
+
+  beforeAll(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aem-analysis-services-'));
+  });
+
+  beforeEach(() => {
+    clearCache();
+  });
+
+  afterAll(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  test('buildAnalysisResponse formats dispatcher result correctly', () => {
+    const mockDispatcherResult = {
+      summary: { totalEvents: 10, totalRequests: 5, totalErrors: 1, totalWarnings: 2 },
+      filterRules: { allowed: 4, blocked: 1, topBlockedPaths: [] },
+      farms: [{ farm: 'website', count: 5 }],
+      renderers: [{ renderer: 'rend01', count: 5 }],
+      cacheStatuses: { HIT: 3, MISS: 2 },
+      topUrls: [{ url: '/content/test.html', count: 5, avgResponseTime: 12 }],
+      slowestRequests: [{ url: '/content/test.html', responseTime: 50 }],
+      timeline: { '2026-03-29 14': { requests: 5 } },
+      filterOptions: { farms: ['website'], levels: ['I'], filterActions: ['ALLOW'], cacheStatuses: ['HIT'] },
+      results: [{ url: '/content/test.html' }]
+    };
+
+    const response = buildAnalysisResponse('dispatcher', mockDispatcherResult, {
+      logFamily: 'aem-dispatcher',
+      detectedBy: 'filename'
+    });
+
+    expect(response.success).toBe(true);
+    expect(response.logType).toBe('dispatcher');
+    expect(response.logFamily).toBe('aem-dispatcher');
+    expect(response.supported).toBe(true);
+    expect(response.detectedBy).toBe('filename');
+    expect(response.summary).toEqual(mockDispatcherResult.summary);
+    expect(response.filterRules).toEqual(mockDispatcherResult.filterRules);
+    expect(response.farms).toEqual(mockDispatcherResult.farms);
+    expect(response.renderers).toEqual(mockDispatcherResult.renderers);
+    expect(response.cacheStatuses).toEqual(mockDispatcherResult.cacheStatuses);
+    expect(response.topUrls).toEqual(mockDispatcherResult.topUrls);
+    expect(response.slowestRequests).toEqual(mockDispatcherResult.slowestRequests);
+    expect(response.timeline).toEqual(mockDispatcherResult.timeline);
+    expect(response.filterOptions).toEqual(mockDispatcherResult.filterOptions);
+    expect(response.results).toEqual(mockDispatcherResult.results);
+  });
+
+  test('buildAnalysisResponse formats httpderror result correctly', () => {
+    const mockHttpdErrorResult = {
+      summary: { totalEntries: 8, totalErrors: 2, totalWarnings: 3, totalNotices: 3 },
+      levels: { error: 2, warn: 3, notice: 3 },
+      modules: [{ module: 'proxy', count: 5 }],
+      errorCodes: [{ code: 'AH00898', count: 2 }],
+      clientIps: [{ ip: '192.168.1.1', count: 4 }],
+      groupedMessages: [{ message: 'DNS lookup failure', count: 2 }],
+      timeline: { '2026-03-29 14': { total: 8 } },
+      filterOptions: { levels: ['error'], modules: ['proxy'], errorCodes: ['AH00898'], clientIps: ['192.168.1.1'] },
+      results: [{ message: 'DNS lookup failure' }]
+    };
+
+    const response = buildAnalysisResponse('httpderror', mockHttpdErrorResult, {
+      logFamily: 'httpd-error',
+      detectedBy: 'content'
+    });
+
+    expect(response.success).toBe(true);
+    expect(response.logType).toBe('httpderror');
+    expect(response.logFamily).toBe('httpd-error');
+    expect(response.supported).toBe(true);
+    expect(response.detectedBy).toBe('content');
+    expect(response.summary).toEqual(mockHttpdErrorResult.summary);
+    expect(response.levels).toEqual(mockHttpdErrorResult.levels);
+    expect(response.modules).toEqual(mockHttpdErrorResult.modules);
+    expect(response.errorCodes).toEqual(mockHttpdErrorResult.errorCodes);
+    expect(response.clientIps).toEqual(mockHttpdErrorResult.clientIps);
+    expect(response.groupedMessages).toEqual(mockHttpdErrorResult.groupedMessages);
+    expect(response.timeline).toEqual(mockHttpdErrorResult.timeline);
+    expect(response.filterOptions).toEqual(mockHttpdErrorResult.filterOptions);
+    expect(response.results).toEqual(mockHttpdErrorResult.results);
+  });
+
+  test('analyzeResolvedLogFile analyzes dispatcher logs', async () => {
+    const dispatcherFile = path.join(tempDir, 'dispatcher.log');
+    const content = [
+      '[Sun Mar 29 14:30:15 2026] [D] [pid 1234 (tid 5678)] Filter /content/site.html: ALLOW',
+      '[Sun Mar 29 14:30:16 2026] [I] [pid 1234 (tid 5678)] "GET /content/site.html HTTP/1.1" HIT text/html 15ms [website/rend01]',
+      '[Sun Mar 29 14:30:17 2026] [W] [pid 1234 (tid 5678)] Filter /system/console: BLOCK'
+    ].join('\n');
+    fs.writeFileSync(dispatcherFile, content, 'utf8');
+
+    const result = await analyzeResolvedLogFile(dispatcherFile);
+
+    expect(result.logType).toBe('dispatcher');
+    expect(result.logFamily).toBe('aem-dispatcher');
+    expect(result.payload.success).toBe(true);
+    expect(result.payload.summary.totalEvents).toBe(3);
+    expect(result.payload.summary.totalRequests).toBe(1);
+    expect(result.payload.summary.allowedRequests).toBe(1);
+    expect(result.payload.summary.blockedRequests).toBe(1);
+    expect(result.payload.summary.totalWarnings).toBe(1);
+    expect(result.payload.filterRules.allowed).toBe(1);
+    expect(result.payload.filterRules.blocked).toBe(1);
+  });
+
+  test('analyzeResolvedLogFile analyzes httpd error logs', async () => {
+    const httpdErrorFile = path.join(tempDir, 'httpd_error.log');
+    const content = [
+      '[Fri Mar 29 14:30:15.123456 2026] [proxy:error] [pid 1234:tid 5678] [client 192.168.1.1:52123] AH00898: DNS lookup failure for backend.example.com',
+      '[Fri Mar 29 14:30:16.123456 2026] [mpm_event:notice] [pid 1234:tid 5678] AH00489: Apache/2.4.23 configured -- resuming normal operations',
+      '[Fri Mar 29 14:30:17.123456 2026] [ssl:warn] [pid 1234:tid 5678] [client 192.168.1.2:52124] AH02292: Init: Name-based SSL virtual hosts requires OpenSSL 0.9.8f'
+    ].join('\n');
+    fs.writeFileSync(httpdErrorFile, content, 'utf8');
+
+    const result = await analyzeResolvedLogFile(httpdErrorFile);
+
+    expect(result.logType).toBe('httpderror');
+    expect(result.logFamily).toBe('httpd-error');
+    expect(result.payload.success).toBe(true);
+    expect(result.payload.summary.totalEntries).toBe(3);
+    expect(result.payload.summary.totalErrors).toBe(1);
+    expect(result.payload.summary.totalNotices).toBe(1);
+    expect(result.payload.summary.totalWarnings).toBe(1);
+    expect(result.payload.modules.length).toBeGreaterThan(0);
+    expect(result.payload.errorCodes.length).toBeGreaterThan(0);
   });
 });

@@ -1,0 +1,6 @@
+05.04.2026 00:00:00.000 [pod-1] *ERROR* [main] com.example.Foo failed to render
+deployment notes: restart the author tier after the content package is installed
+deployment notes: the publish tier was drained first
+deployment notes: dispatcher flush was not required
+deployment notes: no cache invalidation was needed
+deployment notes: see the release ticket for the exact window

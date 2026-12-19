@@ -6,6 +6,8 @@ const { categorizeError } = require('../categorizer');
 const { groupEntries, groupEntriesStream, getSummaryFromEntries, getSummaryStream, normalizeMessage } = require('../grouper');
 const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
+const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
+const { getHourBucket } = require('./correlationService');
 
 /* === Exception Token Regex === */
 
@@ -238,13 +240,20 @@ async function analyzeAllInOnePassFromStream(stream, filePath, onProgress) {
     });
 
     /* Build hourly timeline for identifying error bursts or patterns over time.
-       Using hour granularity balances detail with memory efficiency for large logs. */
+       Using hour granularity balances detail with memory efficiency for large logs.
+       The key comes from getHourBucket(), not a 13-character slice of the line:
+       slicing produced "05.04.2026 00" for the AEM dialect and "2026-03-29T00"
+       for ISO, so an error log merged with a request/access/dispatcher log (the
+       bundle timeline, the dashboard chart) reported parallel hourly axes for
+       the same instant. Every other type already keys "YYYY-MM-DD HH". */
     if (entry.timestamp) {
-      const hour = entry.timestamp.substring(0, 13);
-      if (!timeline[hour]) timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
-      timeline[hour].total++;
-      if (entry.level === 'ERROR') timeline[hour].ERROR++;
-      if (entry.level === 'WARN') timeline[hour].WARN++;
+      const hour = getHourBucket(entry.timestamp);
+      if (hour) {
+        if (!timeline[hour]) timeline[hour] = { ERROR: 0, WARN: 0, total: 0 };
+        timeline[hour].total++;
+        if (entry.level === 'ERROR') timeline[hour].ERROR++;
+        if (entry.level === 'WARN') timeline[hour].WARN++;
+      }
     }
 
     if (onProgress && totalLines % 100000 === 0) {
@@ -314,6 +323,15 @@ async function analyzeAllInOnePass(filePath, onProgress, options = {}) {
  */
 function buildEntryFilter(filters = {}) {
   const { level, search, from, to, logger, thread, pod, package: pkg, exception, category, httpMethod, requestPath } = filters;
+  /* The batch matcher normalises the level (`String(filters.level).trim().toUpperCase()`,
+     with `ALL` meaning no filter), but this predicate compared the raw value:
+     `level: "error"` or the `ALL` bucket its own `levelCounts` advertises in the
+     spelling a query string usually carries ("all") selected nothing and the
+     whole file came back empty with success:true, while the batch answered the
+     ERROR rows for the same filter. Log levels are an enumerated vocabulary. */
+  const targetLevel = level === undefined || level === null || String(level).trim() === ''
+    ? null
+    : String(level).trim().toUpperCase();
   const packages = Array.isArray(pkg) ? pkg : (pkg ? [pkg] : []);
   let searchRegex = null;
 
@@ -330,13 +348,12 @@ function buildEntryFilter(filters = {}) {
      AEM logs usually reflect server local time, so we treat filter bounds as local if possible. */
   const parseFilterDate = (dateStr) => {
     if (!dateStr) return null;
-    // If no timezone/Z, append Z to match how we parse log timestamps
-    const normalized = dateStr.includes('T') && !dateStr.includes('Z') && !dateStr.includes('+') 
-      ? dateStr + 'Z' 
-      : dateStr;
-    const d = new Date(normalized);
-    if (isNaN(d.getTime())) return null;
-    return d;
+    /* Shared helper: honours an explicit offset, reads a zone-less ISO (T- or
+       space-separated) as UTC, and parses RFC-1123. The local copy appended 'Z'
+       only when the text contained a 'T', so "Sun, 05 Apr 2026 00:00:01 GMT"
+       became "...GMTZ" (Invalid Date → bound silently dropped) and
+       "2026-04-05 00:00:01" was read in the host zone. */
+    return parseTimestampAsUtc(dateStr);
   };
 
   const fromDate = parseFilterDate(from);
@@ -361,27 +378,33 @@ function buildEntryFilter(filters = {}) {
     }
 
     // Fallback for ISO format (CDN)
-    const d = new Date(tsStr);
-    if (!isNaN(d.getTime())) {
-      // If no timezone, force UTC
-      if (tsStr.includes('T') && !tsStr.includes('Z') && !tsStr.includes('+')) {
-        return new Date(tsStr + 'Z');
-      }
-      return d;
-    }
-    return null;
+    return parseTimestampAsUtc(tsStr);
   }
 
   /* Returns a filter function that tests each log entry against all criteria.
      Uses early returns for efficiency - fails fast on first non-match. */
   return (entry) => {
     if (process.env.DEBUG_FILTERS) console.log('Filtering Error Entry:', entry.timestamp, 'Filters:', JSON.stringify(filters));
-    if (level && level !== 'ALL' && entry.level !== level) {
-      if (process.env.DEBUG_FILTERS) console.log('Mismatch: level', entry.level, '!==', level);
+    if (targetLevel && targetLevel !== 'ALL' && String(entry.level || '').toUpperCase() !== targetLevel) {
+      if (process.env.DEBUG_FILTERS) console.log('Mismatch: level', entry.level, '!==', targetLevel);
       return false;
     }
     if (searchRegex) {
-      const searchText = [entry.message, entry.logger, entry.threadName, entry.stackTrace]
+      /* The row header renders `timestamp` and the row carries the Cloud
+         Manager instance id (`instanceId`; the batch event calls it `pod`) in
+         its chip and JSON pane, and buildSearchText searches both. The filter
+         read message/logger/thread/stack only, so a date fragment or an
+         instance id selected the rows in the batch table and the CSV and
+         returned none here with success:true. */
+      const searchText = [
+        entry.message,
+        entry.logger,
+        entry.threadName,
+        entry.stackTrace,
+        entry.timestamp,
+        entry.instanceId,
+        entry.pod
+      ]
         .filter(Boolean).join(' ');
       if (!searchRegex.test(searchText)) {
         if (process.env.DEBUG_FILTERS) console.log('Mismatch: search');

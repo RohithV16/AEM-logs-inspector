@@ -1,0 +1,2 @@
+{"timestamp":"2026-03-29T00:00:00+0000","status":200,"method":"GET","url":"/fast.html","cache":"HIT","cli_country":"US","cli_ip":"10.1.1.1","pop":"IAD","res_ctype":"text/html","ttfb":10,"ttlb":20}
+{"timestamp":"2026-03-29T00:00:01+0000","status":200,"method":"GET","url":"/slow.html","cache":"MISS","cli_country":"GB","cli_ip":"10.1.1.2","pop":"LHR","res_ctype":"text/html","ttfb":100,"ttlb":2000}

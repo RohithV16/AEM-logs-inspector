@@ -194,6 +194,36 @@ describe('alerts - checkAlerts', () => {
       expect(alerts.some(a => a.message.includes('100'))).toBe(true);
     });
 
+    /* A body like `{"thresholds":{"maxErrors":10}}` is what a caller sends to
+       tighten one limit. Spreading only that object left maxWarnings,
+       maxUniqueErrors and criticalLoggers undefined, so the threshold checks
+       compared against undefined and the logger loop threw
+       `thresholds.criticalLoggers is not iterable` — the route answered
+       `success:false` and no alert was produced at all. Unspecified keys must
+       keep their defaults. */
+    test('a partial override keeps the omitted thresholds at their defaults', () => {
+      const summary = { ...baseSummary, totalErrors: 100, totalWarnings: 600, uniqueErrors: 30 };
+      const alerts = checkAlerts(summary, baseResults, { maxErrors: 10 });
+
+      expect(alerts.some(a => a.level === 'error' && a.message.includes('100') && a.message.includes('10'))).toBe(true);
+      expect(alerts.some(a => a.level === 'warning' && a.message.includes('600'))).toBe(true);
+      expect(alerts.some(a => a.message.includes('unique errors'))).toBe(true);
+    });
+
+    test('a partial override still runs the default critical-logger check', () => {
+      const results = [{ count: 5, examples: [{ logger: 'com.adobe.granite.replication' }] }];
+      const alerts = checkAlerts({ ...baseSummary }, results, { maxErrors: 10 });
+
+      expect(alerts.some(a => a.message.includes('com.adobe.granite.replication'))).toBe(true);
+    });
+
+    test('an explicit empty criticalLoggers still disables the logger check', () => {
+      const results = [{ count: 5, examples: [{ logger: 'com.adobe.granite.replication' }] }];
+      const alerts = checkAlerts({ ...baseSummary }, results, { maxErrors: 10, criticalLoggers: [] });
+
+      expect(alerts.filter(a => a.message.includes('Critical logger')).length).toBe(0);
+    });
+
     test('handles empty criticalLoggers array', () => {
       const summary = { ...baseSummary, totalErrors: 1 };
       const results = [{

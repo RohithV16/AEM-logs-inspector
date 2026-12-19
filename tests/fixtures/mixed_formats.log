@@ -1,0 +1,9 @@
+05.04.2026 00:00:00.000 [cm-p12345-e67890-aem-author-5795b955bb-6slp7] *ERROR* [sling-default-5] com.example.Foo failed to render
+	at com.example.Foo.run(Foo.java:42)
+Caused by: java.net.SocketTimeoutException: Read timed out
+29/Mar/2026:00:05:00 +0000 [1234] -> GET /content/site.html HTTP/1.1 [cm-p12345-e67890-aem-author-5795b955bb-6slp7]
+29/Mar/2026:00:05:00 +0000 [1234] <- 200 text/html 33ms
+10.0.0.5 - - [29/Mar/2026:00:06:00 +0000] "GET /content/a.html HTTP/1.1" 200 1234 "-" "curl/8.0" 15ms
+[29/Mar/2026:00:07:00 +0000] [I] [cm-p12345-e67890-aem-author-5795b955bb-6slp7] "GET /content/x.html" 200 12ms [publishfarm/0] [action miss]
+[Mon Mar 30 09:12:33.123456 2026] [proxy:error] [pid 1:tid 2] [client 10.0.0.9:4433] AH00898: Error reading returned data
+{"timestamp":"2026-03-29T00:00:00+0000","status":200,"method":"GET","url":"/content/cdn.html","cache":"HIT","cli_ip":"10.1.1.1","cli_country":"US","pop":"IAD","ttfb":12,"ttlb":40}

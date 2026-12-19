@@ -6,6 +6,7 @@ const {
   filterByPackage,
   getTimelineData,
   getLoggerDistribution,
+  getHourlyHeatmap,
   buildErrorFilterStats
 } = require('../../src/analyzer');
 
@@ -238,6 +239,17 @@ describe('analyzer - getTimelineData', () => {
     const result = getTimelineData([]);
     expect(result).toEqual({});
   });
+
+  test('keys the canonical hourly axis for both AEM dialects', () => {
+    // 13-character slices produced "05.04.2026 00" and "2026-03-29T00"; the
+    // rest of the pipeline (request/access/CDN, batch, bundle) keys
+    // "YYYY-MM-DD HH", so /api/filter drew parallel hours for one instant.
+    const dotted = getTimelineData([{ timestamp: '05.04.2026 00:00:00.000', level: 'ERROR' }]);
+    expect(Object.keys(dotted)).toEqual(['2026-04-05 00']);
+
+    const iso = getTimelineData([{ timestamp: '2026-03-29T00:00:01.123+05:30', level: 'WARN' }]);
+    expect(Object.keys(iso)).toEqual(['2026-03-29 00']);
+  });
 });
 
 describe('analyzer - getLoggerDistribution', () => {
@@ -278,5 +290,47 @@ describe('analyzer - buildErrorFilterStats', () => {
     const stats = buildErrorFilterStats([]);
     expect(stats).toBeDefined();
     expect(stats.hourlyHeatmap).toBeDefined();
+  });
+});
+
+describe('analyzer - dispatcher and httpd error re-exports', () => {
+  const analyzer = require('../../src/analyzer');
+
+  test('re-exports dispatcher log service functions', () => {
+    expect(typeof analyzer.analyzeDispatcherLog).toBe('function');
+    expect(typeof analyzer.buildDispatcherFilter).toBe('function');
+    expect(typeof analyzer.countAndExtractDispatcherEntries).toBe('function');
+  });
+
+  test('re-exports httpd error log service functions', () => {
+    expect(typeof analyzer.analyzeHttpdErrorLog).toBe('function');
+    expect(typeof analyzer.buildHttpdErrorFilter).toBe('function');
+    expect(typeof analyzer.countAndExtractHttpdErrorEntries).toBe('function');
+  });
+});
+
+describe('analyzer - getHourlyHeatmap keys the canonical hourly axis', () => {
+  test('AEM, CLF and Apache timestamps land on YYYY-MM-DD / hour-of-day', () => {
+    const { heatmap, days } = getHourlyHeatmap([
+      { timestamp: '05.04.2026 00:10:00.123', level: 'ERROR' },
+      { timestamp: '05.04.2026 00:40:00.500', level: 'WARN' },
+      { timestamp: '29/Mar/2026:13:05:00 +0000', level: 'INFO' },
+      { timestamp: 'Sun Mar 29 00:07:00 2026', level: 'ERROR' }
+    ]);
+
+    expect(days).toEqual(['2026-03-29', '2026-04-05']);
+    expect(heatmap['0']).toEqual({ '2026-03-29': 1, '2026-04-05': 2 });
+    expect(heatmap['13']).toEqual({ '2026-03-29': 1 });
+    expect(Object.keys(heatmap)).not.toContain('NaN');
+  });
+
+  test('entries with an unusable timestamp are skipped, not keyed NaN', () => {
+    const { heatmap, days } = getHourlyHeatmap([
+      { timestamp: 'not-a-timestamp', level: 'ERROR' },
+      { timestamp: '', level: 'ERROR' }
+    ]);
+
+    expect(heatmap).toEqual({});
+    expect(days).toEqual([]);
   });
 });

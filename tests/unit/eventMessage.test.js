@@ -51,6 +51,36 @@ describe('buildEventMessage - event card display messages', () => {
     });
   });
 
+  describe('dispatcher events', () => {
+    test('shows URL if present', () => {
+      expect(buildEventMessage({ url: '/content/geometrixx/en.html', message: 'Filter /content/geometrixx/en.html: ALLOW' }, 'dispatcher')).toBe('/content/geometrixx/en.html');
+    });
+
+    test('falls back to message when URL is missing', () => {
+      expect(buildEventMessage({ message: 'touching statfile /tmp/dispatcher/cache/.stat' }, 'dispatcher')).toBe('touching statfile /tmp/dispatcher/cache/.stat');
+    });
+
+    test('returns empty string when neither exists', () => {
+      expect(buildEventMessage({ level: 'INFO' }, 'dispatcher')).toBe('');
+    });
+  });
+
+  describe('httpderror events', () => {
+    test('shows message', () => {
+      expect(buildEventMessage({ message: 'client denied by server configuration: /var/www' }, 'httpderror')).toBe('client denied by server configuration: /var/www');
+    });
+
+    test('returns empty string when message missing', () => {
+      expect(buildEventMessage({ module: 'authz_core' }, 'httpderror')).toBe('');
+    });
+  });
+
+  describe('access events', () => {
+    test('shows URL', () => {
+      expect(buildEventMessage({ url: '/index.html', method: 'GET', status: 200 }, 'access')).toBe('/index.html');
+    });
+  });
+
   describe('batch events', () => {
     test('shows title for error-sourced batch event', () => {
       expect(buildEventMessage({ title: 'Server error', severity: 'ERROR', logType: 'error' }, 'batch')).toBe('Server error');

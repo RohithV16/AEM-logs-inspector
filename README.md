@@ -28,11 +28,13 @@ A Node.js tool for analyzing Adobe Experience Manager (AEM) logs. Provides both 
 - Analyze local log files from the command line
 - Download and analyze logs from Adobe Cloud Manager
 - Live tail Cloud Manager logs without caching them locally
-- Support for error, request, and CDN log types
+- Support for all six Cloud Manager log types — `aemerror`, `aemrequest`,
+  `aemaccess`, `aemdispatcher`, `httpderror`, `httpdaccess` (see `LOG-TYPES.md`)
 - Automatic log type detection
 - Summary statistics with top repeated errors/warnings
 - Streaming mode for large files (>50MB)
 - Compressed `.gz` file support
+- Cloud Manager log bundles (`.zip`) — every member analysed in one run
 
 ### Web Dashboard
 - Interactive analysis with real-time progress updates
@@ -54,6 +56,7 @@ A Node.js tool for analyzing Adobe Experience Manager (AEM) logs. Provides both 
 
 ### Filtering & Search
 - Filter by date range, logger, thread, or regex
+- Free-text search reads the fields a row displays (timestamp, message, logger, thread, URL, method, status, client IP, pod/instance id, user agent) on both the single-file and the batch views
 - Category-based filtering
 - Safe regex validation to prevent catastrophic backtracking
 - Advanced search builder with multiple rule types
@@ -142,7 +145,7 @@ node src/index.js cloudmanager analyze \
 - `--programId`: Cloud Manager program ID
 - `--environmentId`: Environment ID
 - `--service`: Service name (author, publish, dispatcher)
-- `--logName`: Log name (error, request, access)
+- `--logName`: Log name (`aemerror`, `aemrequest`, `aemaccess`, `aemdispatcher`, `httpderror`, `httpdaccess`)
 - `--outputDir`: Directory to save downloaded logs
 - `--days`: Number of days of logs to download (default: 1)
 - `cloudmanager tail` does not cache logs; it streams entries directly to stdout until stopped
@@ -185,15 +188,43 @@ Example:
 ```
 
 ### AEM Request Logs
-Outbound requests and inbound responses with timing information.
+Outbound requests and inbound responses with timing information. AEM 6.5 writes
+`->` / `<-`; AEM as a Cloud Service documents `>` / `<` — both are accepted. The
+trailing `[cm-p…-aem-…]` pod is a Cloud Manager node id and is optional: classic
+AEM 6.5 `request.log` lines end at the HTTP version.
 
 Example:
 ```
-16.03.2026 14:30:15.123 - - [16/Mar/2026:14:30:15 +0000] "GET /content/page.html HTTP/1.1" 200 1234
+16/Mar/2026:14:30:15 +0000 [1234] -> GET /content/page.html HTTP/1.1
+16/Mar/2026:14:30:15 +0000 [1234] <- 200 text/html 33ms
 ```
 
-### Apache Access Logs
-Common/Combined log format with client IP, request method, status code, and response size.
+### AEM Access Logs (`aemaccess`)
+Common Log Format with extensions, prefixed by the pod, the client IP and the
+user; the timestamp is not bracketed:
+
+```
+cm-p12345-e67892-aem-author-59555cb5b8-8kgr2 10.0.0.7 example@adobe.com 30/Apr/2020:17:37:14 +0000 "GET /content/page.html HTTP/1.1" 200 1141 "https://referrer" "curl/8.0"
+```
+
+### Apache Access Logs (`httpdaccess`)
+Same record with the pod, `-` for client and user, and no bracketed timestamp.
+Plain Apache common/combined lines (bracketed timestamp, X-Forwarded-For chain,
+`ms`/`us`/`s` timing) are accepted too:
+
+```
+cm-p12345-e67894-aem-publish-b86c6b466-qpfvp - - 17/Jul/2020:09:14:41 +0000 "GET /content/a.html HTTP/1.1" 200 715 "-" "Mozilla/5.0"
+10.0.0.6, 172.16.0.9 - - [29/Mar/2026:00:00:01 +0000] "GET /content/a.html HTTP/1.1" 404 512 "-" "Mozilla/5.0" 8us
+```
+
+### Apache HTTPD Error Logs (`httpderror`)
+Apache 2.4 and the Cloud Manager variant (no brackets around the timestamp, pod
+where Apache writes the client):
+
+```
+[Mon Mar 30 09:12:33.123456 2026] [proxy:error] [pid 12:tid 34] [client 10.0.0.9:54321] AH00898: Error reading from remote server
+Fri Jul 17 02:29:34.517189 2020 [proxy:error] [pid 1:tid 140293638175624] [cm-p12345-e67893-aem-publish-b496f64bf-5vckp] AH00898: Error reading from remote server
+```
 
 ### CDN JSON Logs
 JSON-formatted CDN logs with cache performance data including TTFB, TTLB, cache hit/miss status, country, and PoP information.
@@ -228,6 +259,12 @@ JSON-formatted CDN logs with cache performance data including TTFB, TTLB, cache 
 | `POST` | `/api/cloudmanager/validate-output-directory` | Validate output directory |
 | `POST` | `/api/cloudmanager/command-preview` | Preview download commands |
 | `WebSocket` | `/` | Real-time log tailing and analysis |
+
+`POST /api/alerts/check` accepts a **partial** `thresholds` object: every key
+left out keeps its default (`maxErrors` 50, `maxWarnings` 500,
+`maxUniqueErrors` 20 and the built-in critical loggers), so
+`{"thresholds":{"maxErrors":10}}` tightens one limit without switching the
+others off. Pass `"criticalLoggers": []` to disable the logger check.
 
 ## Cloud Manager Integration
 
@@ -280,9 +317,25 @@ node src/index.js cloudmanager analyze \
 - Dispatcher
 
 ### Supported Log Types
-- Error logs
-- Request logs
-- Access logs
+
+| Log type | Cloud Manager names | Notes |
+|---|---|---|
+| AEM error | `aemerror` | Java error log with stack traces |
+| AEM request | `aemrequest` | `->` / `<-` request-response pairs |
+| Access | `aemaccess`, `httpdaccess` | Apache combined/CLF and AEM access; X-Forwarded-For and `us`/`ms`/`s` timings |
+| Dispatcher | `aemdispatcher` | Filter rules, cache status, farms, renderers |
+| Apache HTTPD error | `httpderror`, `httperror` | Module, AH error codes, client IPs |
+| CDN | `cdn` | JSON lines |
+
+Detection reads the file name as a hint and scores the content (50-line sample,
+gzip-aware), so a generic `error.log` is parsed as the Apache error log it is,
+and a file nothing matches is reported as unsupported with its sample lines
+instead of producing an empty report.
+
+Cloud Manager ZIP downloads are supported directly: `node src/index.js analyze
+bundle.zip` analyses every member and prints a per-file summary. See
+[LOG-TYPES.md](LOG-TYPES.md) for the registry, detection rules and the
+bundle payload.
 
 ### Cache Management
 - Logs are cached in `~/.aem-logs/`
@@ -297,6 +350,7 @@ node src/index.js cloudmanager analyze \
 | Constant | Value | Description |
 |----------|-------|-------------|
 | `ALLOWED_LOG_EXTENSIONS` | `.log`, `.txt`, `.gz` | Allowed file types |
+| `ALLOWED_ARCHIVE_EXTENSIONS` | `.zip` | Cloud Manager bundles (expanded before analysis) |
 | `MAX_FILE_SIZE` | 5GB | Maximum file size for analysis |
 | `STREAM_THRESHOLD` | 50MB | File size to trigger streaming mode |
 | `MAX_REGEX_LENGTH` | 100 | Maximum user regex pattern length |

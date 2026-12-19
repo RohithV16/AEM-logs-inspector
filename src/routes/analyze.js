@@ -53,6 +53,10 @@ function createAnalyzeRouter() {
         throw new Error('File too small for streaming. Use /api/analyze instead.');
       }
 
+      if (targetPath.toLowerCase().endsWith('.zip')) {
+        throw new Error('Archives are analysed as a bundle. Use /api/analyze instead.');
+      }
+
       /* Set up Server-Sent Events (SSE) for streaming responses */
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',

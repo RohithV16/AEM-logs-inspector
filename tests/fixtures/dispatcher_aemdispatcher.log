@@ -1,0 +1,4 @@
+[Sun Mar 29 00:00:00 2026] [I] [pid 1 (tid 2)] Filter /content/site: ALLOW
+[Sun Mar 29 00:00:01 2026] [I] [pid 1 (tid 2)] Filter /content/private: BLOCK
+[Sun Mar 29 00:00:02 2026] [I] [pid 1 (tid 2)] "GET /content/site.html HTTP/1.1" HIT aem-publish 12ms [publishfarm/0]
+[Sun Mar 29 00:00:03 2026] [E] [pid 1 (tid 2)] Failed to connect to renderer 10.0.0.9:4503

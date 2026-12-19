@@ -166,6 +166,49 @@
             </div>
           </section>
 
+          <!-- ACCESS LOG FILTERS -->
+          <section id="accessFilters" class="log-filter-panel hidden filter-group">
+            <div class="filter-section-header">
+              <p class="filter-section-label">HTTP Method</p>
+            </div>
+            <div class="filter-control-row">
+              <div class="searchable-dropdown" id="accessMethodDropdown">
+                <select id="accessMethodFilter" class="filter-select">
+                  <option value="">All Methods</option>
+                </select>
+              </div>
+            </div>
+            <div class="filter-section-header">
+              <p class="filter-section-label">HTTP Status</p>
+            </div>
+            <div class="filter-control-row">
+              <div class="searchable-dropdown" id="accessStatusDropdown">
+                <select id="accessStatusFilter" class="filter-select">
+                  <option value="">All Status Codes</option>
+                </select>
+              </div>
+            </div>
+            <div class="filter-section-header">
+              <p class="filter-section-label">Client IP</p>
+            </div>
+            <div class="filter-control-row">
+              <div class="searchable-dropdown" id="accessClientIpDropdown">
+                <select id="accessClientIpFilter" class="filter-select">
+                  <option value="">All Clients</option>
+                </select>
+              </div>
+            </div>
+            <div class="filter-section-header">
+              <p class="filter-section-label">Response Time</p>
+            </div>
+            <div class="filter-control-row">
+              <div class="filter-input-group">
+                <input type="number" id="accessMinResponseTime" class="filter-input" placeholder="Min ms" min="0">
+                <input type="number" id="accessMaxResponseTime" class="filter-input" placeholder="Max ms" min="0">
+              </div>
+            </div>
+          </section>
+
           <!-- CDN LOG FILTERS -->
           <section id="cdnFilters" class="log-filter-panel hidden filter-group">
             <div class="filter-section-header">
@@ -223,6 +266,56 @@
             <div class="filter-control-row">
               <select id="hostFilter" class="filter-select">
                 <option value="">All Hosts</option>
+              </select>
+            </div>
+          </section>
+
+          <!-- DISPATCHER LOG FILTERS -->
+          <section id="dispatcherFilters" class="log-filter-panel hidden filter-group">
+            <div class="filter-section-header">
+              <p class="filter-section-label">Dispatcher Action</p>
+            </div>
+            <div class="filter-control-row">
+              <select id="dispatcherActionFilter" class="filter-select">
+                <option value="">All Actions</option>
+                <option value="ALLOW">ALLOW</option>
+                <option value="BLOCK">BLOCK</option>
+              </select>
+            </div>
+            <div class="filter-section-header">
+              <p class="filter-section-label">Farm</p>
+            </div>
+            <div class="filter-control-row">
+              <select id="dispatcherFarmFilter" class="filter-select">
+                <option value="">All Farms</option>
+              </select>
+            </div>
+            <div class="filter-section-header">
+              <p class="filter-section-label">Cache Status</p>
+            </div>
+            <div class="filter-control-row">
+              <select id="dispatcherCacheFilter" class="filter-select">
+                <option value="">All Cache Statuses</option>
+              </select>
+            </div>
+          </section>
+
+          <!-- HTTPD ERROR LOG FILTERS -->
+          <section id="httpdErrorFilters" class="log-filter-panel hidden filter-group">
+            <div class="filter-section-header">
+              <p class="filter-section-label">Apache Module</p>
+            </div>
+            <div class="filter-control-row">
+              <select id="httpdModuleFilter" class="filter-select">
+                <option value="">All Modules</option>
+              </select>
+            </div>
+            <div class="filter-section-header">
+              <p class="filter-section-label">Error Code</p>
+            </div>
+            <div class="filter-control-row">
+              <select id="httpdErrorCodeFilter" class="filter-select">
+                <option value="">All Error Codes</option>
               </select>
             </div>
           </section>
