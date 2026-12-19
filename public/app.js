@@ -154,6 +154,7 @@ let currentAnalyzedFilePath = '';
 let currentBatchInput = null;
 let currentBatchSummary = null;
 let currentBatchLogType = '';
+let currentBundlePayload = null;
 let cloudManagerProgramsLoaded = false;
 let cloudManagerCommandPreviewPending = false;
 let cloudManagerLogOptions = [];
@@ -398,18 +399,117 @@ function countActiveFilters() {
   return count;
 }
 
+function basenameFromPath(value) {
+  const segments = String(value || '').split(/[\\/]/);
+  return segments[segments.length - 1] || String(value || '');
+}
+
+function shortenHomePath(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  return raw.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=$|[\\/])/, '~');
+}
+
+function setBundleViewMode(enabled) {
+  const levelFiltersEl = document.getElementById('levelFilters');
+  const rawSearchRowEl = document.getElementById('rawSearchRow');
+  if (levelFiltersEl) levelFiltersEl.classList.toggle('hidden', enabled);
+  if (rawSearchRowEl) rawSearchRowEl.classList.toggle('hidden', enabled);
+  if (resultViewChartsTab) resultViewChartsTab.disabled = enabled;
+  if (enabled && chartsTab) chartsTab.classList.add('hidden');
+}
+
+function renderBundleResults(data) {
+  if (!rawEventsSection) return;
+  const payload = data || currentBundlePayload || {};
+  const summary = payload.summary || {};
+  const files = Array.isArray(payload.files) ? payload.files : [];
+  const total = Number(summary.totalFiles ?? files.length);
+  const analyzed = Number(summary.analyzedFiles ?? files.filter(file => file.supported !== false).length);
+  const failed = Number(summary.failedFiles ?? files.filter(file => file.supported === false).length);
+  const counts = [
+    `${summary.totalErrors || 0} errors`,
+    `${summary.totalWarnings || 0} warnings`,
+    `${summary.totalRequests || 0} requests`,
+    `${summary.totalEvents || 0} events`
+  ].join(' • ');
+  const fileRows = files.map((file, index) => {
+    const supported = file.supported !== false;
+    const rows = Number(file.rows || 0);
+    const type = supported ? (LOG_TYPE_LABELS[file.logType] || file.logType || 'Log') : 'Unsupported';
+    return `
+      <div class="raw-event ${supported ? '' : 'error'}" data-index="${index}" style="animation-delay:${index * 30}ms">
+        <div class="raw-event-header">
+          <span class="level-badge ${supported ? 'INFO' : 'ERROR'}">${escapeHtml(String(file.logType || 'unknown').toUpperCase())}</span>
+          <span class="event-time">${escapeHtml(type)}</span>
+          <span class="event-message" title="${escapeHtml(file.fileName || '')}">${escapeHtml(file.fileName || 'Unknown file')}</span>
+          <span class="status-badge ${supported ? 'success' : 'error'}">${supported ? `${rows} row${rows === 1 ? '' : 's'}` : 'Failed'}</span>
+        </div>
+        ${file.warning ? `<div class="event-details" style="display:block"><div style="padding:0.65rem 1rem;color:var(--color-text-secondary);white-space:pre-wrap;">${escapeHtml(file.warning)}</div></div>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  rawEventsSection.innerHTML = `
+    <div class="pagination-header">
+      <div class="pagination-info">Archive bundle — ${analyzed} of ${total} file${total === 1 ? '' : 's'} analysed${failed ? `, ${failed} failed` : ''}. ${escapeHtml(counts)}</div>
+    </div>
+    ${fileRows || '<div class="pinned-empty">No log files were found in this archive.</div>'}
+  `;
+}
+
+async function handleBundleAnalysisComplete(data, context = {}) {
+  currentAnalysisMode = 'bundle';
+  currentLogType = 'bundle';
+  currentBundlePayload = data;
+  currentBatchInput = null;
+  currentBatchSummary = null;
+  currentBatchLogType = '';
+  currentAnalysisSummary = data.summary || null;
+  currentCorrelation = null;
+  setCurrentAnalyzedFilePath(context.analyzedFile || data.analyzedFile || '');
+  chartsToggleBtn.disabled = true;
+  chartsTab.classList.add('hidden');
+  setBundleViewMode(true);
+
+  document.querySelectorAll('.log-filter-panel').forEach(panel => panel.classList.add('hidden'));
+  exportCsvBtn.disabled = true;
+  exportJsonBtn.disabled = true;
+  exportPdfBtn.disabled = true;
+  document.getElementById('exportAllBtn').disabled = true;
+  if (exportRow) {
+    exportRow.classList.add('export-row-hidden');
+    exportRow.setAttribute('aria-hidden', 'true');
+  }
+
+  const warnings = Array.isArray(data.warnings) && data.warnings.length
+    ? data.warnings.join(' • ')
+    : (data.warning || '');
+  if (warnings) showToast(warnings, data.success === false ? 'error' : 'warning');
+
+  rawEventsData = [];
+  currentVisibleEventTotal = 0;
+  setResultView('events', { persist: false });
+  updateWorkspaceChrome();
+  updateWorkspaceSummary();
+  persistWorkspaceState();
+  renderBundleResults(data);
+}
+
 function buildWorkspaceTitle() {
   if (currentAnalysisMode === 'batch' && currentBatchSummary) {
     const totalFiles = currentBatchSummary.totalFiles || parseBatchInput(currentBatchInput || '').length;
     const batchLabel = currentBatchLogType === 'mixed'
       ? 'mixed log'
       : `${currentBatchLogType || 'batch'} log`;
-    return `Merged ${batchLabel} analysis across ${totalFiles} file${totalFiles === 1 ? '' : 's'}`;
+    if (totalFiles === 1) {
+      return `Mixed-format log analysis`;
+    }
+    return `Merged ${batchLabel} analysis across ${totalFiles} files`;
   }
 
   if (currentAnalyzedFilePath) {
-    const segments = currentAnalyzedFilePath.split(/[\\/]/);
-    return segments[segments.length - 1] || currentAnalyzedFilePath;
+    return basenameFromPath(currentAnalyzedFilePath) || currentAnalyzedFilePath;
   }
 
   if (activeTailSource === 'cloudmanager' && cloudManagerTailSession) {
@@ -431,7 +531,9 @@ function updateWorkspaceChrome() {
       ? 'Live'
       : currentAnalysisMode === 'batch'
         ? 'Merged'
-        : (currentLogType || 'Idle');
+        : currentLogType === 'bundle'
+          ? 'Bundle'
+          : (currentLogType || 'Idle');
     workspaceModeBadge.textContent = badgeLabel;
   }
   if (workspaceStatus) {
@@ -439,6 +541,8 @@ function updateWorkspaceChrome() {
       workspaceStatus.textContent = `Live tail is active. Use filters to focus the stream or switch back to Events and Charts without stopping the session.`;
     } else if (currentAnalysisMode === 'batch' && currentBatchSummary) {
       workspaceStatus.textContent = `Merged batch analysis is active. Refine filters to narrow the cross-file result set or pin events to keep them visible while you investigate.`;
+    } else if (currentAnalysisMode === 'bundle') {
+      workspaceStatus.textContent = `Archive bundle analysis loaded. Review each member's parsed type, row count and any warning below.`;
     } else if (currentAnalysisSummary) {
       workspaceStatus.textContent = `Analysis loaded. Use the sidebar to refine results, open Charts for distribution trends, or pin events that matter before changing filters.`;
     } else {
@@ -801,7 +905,7 @@ function updateCloudManagerCacheStatus() {
   const refreshedAt = cloudManagerLiveMetadata.lastLoadedAt
     ? new Date(cloudManagerLiveMetadata.lastLoadedAt).toLocaleString()
     : 'unknown';
-  const cacheRoot = cmOutputDirectoryInput?.value.trim() || cloudManagerCacheData.cacheRoot || '~/.aem-logs';
+  const cacheRoot = shortenHomePath(cmOutputDirectoryInput?.value.trim() || cloudManagerCacheData.cacheRoot || '~/.aem-logs');
   cmCacheStatus.textContent = `Programs loaded live from aio. Cache root: ${cacheRoot}. Last updated: ${refreshedAt}.`;
 }
 
@@ -941,7 +1045,7 @@ function renderCloudManagerSummary(data) {
     ? data.downloadedFilesDetailed
     : (Array.isArray(data.downloadedFiles) ? data.downloadedFiles.map((filePath) => ({
         filePath,
-      fileName: filePath.split('/').pop() || filePath,
+      fileName: basenameFromPath(filePath) || filePath,
       service: '',
       logName: '',
       extractedDate: '',
@@ -1094,7 +1198,7 @@ function getRecentLocalDownloadCandidates() {
           tier: file.tier || tierGroup.tier || '',
           logName: file.logName || file.fileName || '',
           filePath: file.filePath,
-          fileName: file.fileName || (file.filePath ? file.filePath.split('/').pop() : ''),
+          fileName: file.fileName || (file.filePath ? basenameFromPath(file.filePath) : ''),
           supported: file.supported !== false,
           unsupportedReason: file.unsupportedReason || '',
           logFamily: file.logFamily || '',
@@ -1553,7 +1657,7 @@ function renderLocalDownloadsList() {
           tier: file.tier || tierGroup.tier || '',
           logName: file.logName || file.fileName || '',
           filePath: file.filePath,
-          fileName: file.fileName || (file.filePath ? file.filePath.split('/').pop() : ''),
+          fileName: file.fileName || (file.filePath ? basenameFromPath(file.filePath) : ''),
           supported: file.supported !== false,
           unsupportedReason: file.unsupportedReason || '',
           logFamily: file.logFamily || '',
@@ -2233,6 +2337,8 @@ if (workspaceClearBtn) {
     currentBatchInput = null;
     currentBatchSummary = null;
     currentBatchLogType = '';
+    currentBundlePayload = null;
+    setBundleViewMode(false);
     currentCorrelation = null;
     pinnedEntries = [];
     setCurrentAnalyzedFilePath('');
@@ -3400,6 +3506,20 @@ function hideCloudManagerDownloadProgress() {
 }
 
 async function handleAnalysisComplete(data, context = {}) {
+  if (data.logType === 'mixed') {
+    const analyzedFile = context.analyzedFile || data.analyzedFile || getActiveAnalysisFilePath();
+    if (data.warning) showToast(data.warning, 'warning');
+    await handleBatchAnalysisComplete({ ...data, batchLogType: 'mixed', warnings: [] }, parseBatchInput(analyzedFile));
+    return;
+  }
+
+  if (data.logType === 'bundle') {
+    await handleBundleAnalysisComplete(data, context);
+    return;
+  }
+
+  currentBundlePayload = null;
+  setBundleViewMode(false);
   currentAnalysisMode = 'single';
   currentBatchInput = null;
   currentBatchSummary = null;
@@ -3412,9 +3532,9 @@ async function handleAnalysisComplete(data, context = {}) {
   currentLogType = data.logType || 'error';
 
   if (data.warning) {
-    // Detected, but nothing parsed (wrong parser or an unexpected variant) — say so
-    // instead of rendering an empty workspace.
-    showToast(data.warning, 'error');
+    // An empty result is an error; a low-confidence/mixed notice on a usable
+    // result is a warning. Both used to be styled as errors.
+    showToast(data.warning, data.emptyResult ? 'error' : 'warning');
   }
   if (currentLogType === 'error') {
     resetErrorFilterState({ preserveDates: true });
@@ -3528,6 +3648,8 @@ async function handleAnalysisComplete(data, context = {}) {
 }
 
 async function handleBatchAnalysisComplete(data, input) {
+  currentBundlePayload = null;
+  setBundleViewMode(false);
   currentAnalysisMode = 'batch';
   currentBatchLogType = data.batchLogType || 'error';
   /* A member detection could not type contributes no rows and the batch still
@@ -4908,6 +5030,11 @@ function scrollRawEventsToTop() {
 async function fetchRawEvents(page = 1, options = {}) {
   const { scrollToTop = false } = options;
   rawEventsPage = page;
+
+  if (currentAnalysisMode === 'bundle') {
+    renderBundleResults(currentBundlePayload);
+    return;
+  }
 
   if (currentAnalysisMode === 'batch' && currentBatchInput) {
     let batchFilters;

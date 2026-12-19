@@ -166,7 +166,12 @@ so predicates such as `status=404`, `minResponseTime=100`, `country=US`, or
   files, failed bundles, and failed tails.
 - `src/server.js`: Express app with WebSocket analysis/live-tail handlers,
   static assets resolved relative to the package (`public/`), request IDs, JSON
-  body limits, and sanitized error responses.
+  body limits, and sanitized error responses. Browser launch is platform-aware
+  (`open` / `%ComSpec% start` / `xdg-open`).
+- **Cross-platform I/O:** `cross-spawn` invokes the Adobe `aio` CLI directly on
+  macOS/Linux and its `.cmd` shim on Windows without a shell; `path` helpers are
+  used for cache/extraction paths and file names; CRLF log lines are accepted by
+  both the streaming and readFile paths; archive names normalize `\` and `/`.
 - `src/routes/analyze.js`: `/api/analyze` and SSE `/api/analyze/stream`
   (small-file guard; archives must use the regular endpoint).
 - `src/routes/events.js`: `/api/raw-events` (paginated/filterable single-file
@@ -191,10 +196,17 @@ the payload shapes produced above:
 - result view tabs: Events, Charts, Pinned, Live Tail;
 - log-type filter panels: error, request, access, CDN, dispatcher, HTTPD error,
   plus mixed tabs (Error / Request / CDN) for batches;
+- bundle workspace: `logType: "bundle"` renders the archive summary and one row
+  per extracted member (type, rows, failure warnings) without calling the
+  single-file raw-events endpoint;
+- single mixed files reuse the batch workspace and `/api/raw-events/batch` with
+  a one-element input list, so filters/pagination work identically;
 - shared filter vocabulary and alias handling across single and batch views;
-- toast/workspace warnings for detection/low-confidence/unsupported cases;
+- amber warning toasts for low-confidence/mixed notices, red error toasts only
+  for failures/empty results;
 - Cloud Manager source mode with program/environment pickers, tier/log option
-  tabs, cache history, download progress, and live tail controls;
+  tabs, cache history (home-relative `~` cache display), download progress, and
+  live tail controls;
 - export buttons for CSV/JSON/PDF and instance/pod visibility controls.
 
 The dashboard receives log type and `filterOptions` from the server; the

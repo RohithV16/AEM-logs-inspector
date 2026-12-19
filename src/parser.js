@@ -1,5 +1,6 @@
 /* === AEM Error Log Parsing === */
 const fs = require('fs');
+const path = require('path');
 const readline = require('readline');
 const zlib = require('zlib');
 const { resolveLogTypeFromFileName, getLogFamily } = require('./logTypes');
@@ -408,7 +409,7 @@ function buildUnsupportedSignature(filePath, sampleLines = [], detectedBy = 'con
     consideredLines: meta.consideredLines !== undefined ? meta.consideredLines : sampleLines.length,
     matchRatio: meta.matchRatio || 0,
     warning: '',
-    fileName: String(filePath || '').split('/').pop() || String(filePath || '')
+    fileName: path.basename(String(filePath || '')) || String(filePath || '')
   };
 }
 
@@ -439,7 +440,7 @@ function buildSignatureFromLogType(logType, detectedBy = 'filename', sampleLines
     consideredLines: Number(meta.consideredLines || 0),
     matchRatio: Number(meta.matchRatio || 0),
     warning: meta.warning || '',
-    fileName: String(meta.fileName || '').split('/').pop() || String(meta.fileName || '')
+    fileName: path.basename(String(meta.fileName || '')) || String(meta.fileName || '')
   };
 }
 
@@ -643,7 +644,7 @@ async function detectLogSignature(filePath) {
       matchRatio,
       warning: `This file holds several formats (${detail} of ${considered} sampled lines). Every record is analysed with its own parser.`,
       mixedTypes: presentTypes,
-      fileName: String(filePath || '').split('/').pop() || String(filePath || '')
+      fileName: path.basename(String(filePath || '')) || String(filePath || '')
     };
   }
 
@@ -706,7 +707,7 @@ function isErrorOrWarn(entry) {
  */
 function parseLogFile(filePath) {
   const content = fs.readFileSync(filePath, 'utf-8');
-  const lines = content.split('\n');
+  const lines = content.split(/\r?\n/);
   
   const entries = [];
   let current = null;
@@ -737,7 +738,7 @@ function parseLogFile(filePath) {
  */
 function parseAllLevels(filePath) {
   const content = fs.readFileSync(filePath, 'utf-8');
-  const lines = content.split('\n');
+  const lines = content.split(/\r?\n/);
   
   const entries = [];
   let current = null;

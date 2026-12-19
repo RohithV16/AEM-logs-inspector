@@ -466,8 +466,10 @@ async function resolveBatchSources(input) {
   const filePaths = resolveAnalysisTargets(input);
   const sources = [];
 
-  if (filePaths.length < 2) {
-    throw new Error('Please provide at least two log paths.');
+  /* One path is accepted so a single mixed-format file can use the same batch
+     renderer, filters and paginated event endpoint as a multi-file batch. */
+  if (filePaths.length < 1) {
+    throw new Error('Please provide at least one log path.');
   }
 
   for (const filePath of filePaths) {

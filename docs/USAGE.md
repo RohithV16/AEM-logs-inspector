@@ -8,7 +8,9 @@ Cloud Manager integration, and explicit unsupported-format warnings.
 
 ## Quick start
 
-Requires Node.js 18 or newer.
+Requires Node.js 18 or newer. The CLI, dashboard, and npm scripts support macOS,
+Linux, and Windows (PowerShell / cmd.exe); Cloud Manager commands resolve the
+npm-installed `aio` shim on every platform.
 
 ```bash
 # Analyze a local log file without installing
@@ -157,9 +159,19 @@ client IP, and response-time bounds. Access timings support `ms`, `us`, and `s`
 
 ![Access log filters](screenshots/dashboard-access-filters.png)
 
-### 4. Merge several log files in one batch
+### 4. ZIP bundles in the dashboard
 
-Enter two or more paths separated by commas to use the batch flow. A mixed
+Selecting a `.zip` archive shows each extracted member with its detected type,
+row count and any failure warning, alongside the merged bundle totals. This uses
+the same pure-Node extraction as the CLI/API.
+
+![ZIP bundle analysis in the dashboard](screenshots/dashboard-bundle-analysis.png)
+
+### 5. Merge several log files in one batch
+
+Enter two or more paths separated by commas to use the batch flow. A single
+mixed-format file automatically opens the same mixed-format workspace (with the
+amber detection notice instead of an error toast). A mixed
 batch of all six families is merged into one workspace with per-type filter
 tabs and source attribution (`sourceFile` / `sourceName`) on each event. The
 same flow is exposed as `POST /api/analyze/batch`,
@@ -171,7 +183,9 @@ tests/fixtures/author_aemerror.log,tests/fixtures/author_aemaccess.log,tests/fix
 
 ![Mixed batch analysis across six files](screenshots/dashboard-batch-analysis.png)
 
-### 5. Cloud Manager logs and live tail
+![Single mixed-format file in the dashboard](screenshots/dashboard-mixed-formats.png)
+
+### 6. Cloud Manager logs and live tail
 
 Switch **Analyze source** to **Cloud Manager** to browse programs/environments,
 pick log options, download logs into the local cache, or start a live tail for
@@ -179,7 +193,7 @@ supported error logs.
 
 ![Cloud Manager panel](screenshots/dashboard-cloud-manager.png)
 
-### 6. Unsupported formats explain themselves
+### 7. Unsupported formats explain themselves
 
 If no parser matches the content, the dashboard shows the reason and sample line
 count instead of an empty table. A detected file that produces no analysable
@@ -199,19 +213,17 @@ rows also carries a warning with matched/sampled counts and sample lines.
 - Exports are available as CSV, JSON, and PDF from the dashboard and the
   `/api/export/*` endpoints.
 
-## Current known limitations (found while documenting)
+## Cross-platform notes
 
-- **ZIP bundles in the dashboard:** `/api/analyze` and the CLI handle `.zip`
-  archives, but the dashboard's raw-events request still treats the archive as a
-  single log file. Selecting a `.zip` in the dashboard shows a `BUNDLE` badge and
-  then errors in the event stream. Use the CLI or `POST /api/analyze` for ZIP
-  bundles until this is wired to a bundle renderer.
-- **Single mixed-format file in the dashboard:** the CLI and
-  `POST /api/analyze` return all records from a mixed file, but the dashboard's
-  `/api/raw-events` request only exposes the first parser's rows for that path.
-  The comma-separated batch flow (or CLI/API) should be used for mixed files.
-- **Detection warnings are styled as errors:** a mixed-format file succeeds with
-  a warning, but the dashboard toast uses the red `error` style.
-- **Cloud Manager cache path in the status banner:** it displays the absolute
-  home-directory path (for example `/Users/<name>/.aem-logs`), which is noisy in
-  shared screenshots; a `~`-shortened display would be friendlier.
+- **Paths:** file names are derived with Node's `path` helpers and the UI accepts
+  both `/` and `\` separators; batch input accepts comma- or newline-separated
+  paths. Windows drive paths (`C:\...`) are resolved by the server process.
+- **Log line endings:** both LF and CRLF files parse identically; the `/api/...`
+  and CLI paths are covered by the unit/E2E suites.
+- **Cloud Manager CLI:** commands are launched through `cross-spawn`, which runs
+  the `aio` binary directly on macOS/Linux and resolves npm's `aio.cmd` shim on
+  Windows without invoking a shell.
+- **Browser open:** macOS uses `open`, Windows uses `%ComSpec%`/`cmd.exe start`,
+  and Linux uses `xdg-open`. Set `NO_OPEN_BROWSER=1` to disable it.
+- **npm scripts:** lint and API smoke-start scripts avoid POSIX-only shell syntax
+  so they run from Windows cmd/PowerShell as well.

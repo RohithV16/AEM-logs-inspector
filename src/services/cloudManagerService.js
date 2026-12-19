@@ -1,8 +1,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile, spawn } = require('child_process');
 const readline = require('readline');
+const crossSpawn = require('cross-spawn');
 const {
   detectLogSignature,
   detectLogTypeFromLine,
@@ -33,23 +33,67 @@ function createAioFailure(fields = {}) {
   return failure;
 }
 
+const AIO_OUTPUT_LIMIT = 20 * 1024 * 1024;
+
+/* cross-spawn resolves npm-installed .cmd shims on Windows and shebang
+   executables on POSIX, without going through a shell (so arguments such as
+   user-supplied ids and paths cannot be interpreted as shell syntax). */
 function execAioRawCommand(args) {
   if (process.env.MOCK_AIO === 'true' && !process.env.JEST_WORKER_ID) {
     return mockAioExecution(args);
   }
 
   return new Promise((resolve, reject) => {
-    execFile(AIO_BINARY, args, { maxBuffer: 20 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error) {
-        reject(createAioFailure({
-          error,
-          stdout: String(stdout || '').trim(),
-          stderr: String(stderr || '').trim()
-        }));
+    const child = crossSpawn(AIO_BINARY, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let overflowed = false;
+
+    const finish = (failure, result) => {
+      if (settled) return;
+      settled = true;
+      if (failure) reject(failure);
+      else resolve(result);
+    };
+
+    const fail = (error) => {
+      finish(createAioFailure({
+        error,
+        stdout: String(stdout || '').trim(),
+        stderr: String(stderr || '').trim()
+      }));
+    };
+
+    child.stdout.on('data', (chunk) => {
+      if (overflowed) return;
+      stdout += chunk;
+      if (stdout.length > AIO_OUTPUT_LIMIT) {
+        overflowed = true;
+        child.kill();
+        fail(new Error('Cloud Manager command output exceeded 20MB.'));
+      }
+    });
+    child.stderr.on('data', (chunk) => {
+      if (overflowed) return;
+      stderr += chunk;
+      if (stderr.length > AIO_OUTPUT_LIMIT) {
+        overflowed = true;
+        child.kill();
+        fail(new Error('Cloud Manager command output exceeded 20MB.'));
+      }
+    });
+    child.once('error', fail);
+    child.once('close', (code, signal) => {
+      if (overflowed) return;
+      if (code !== 0) {
+        fail(new Error(`aio exited with ${code !== null ? `code ${code}` : `signal ${signal || 'unknown'}`}`));
         return;
       }
-
-      resolve({
+      finish(null, {
         stdout: String(stdout || '').trim(),
         stderr: String(stderr || '').trim()
       });
@@ -324,6 +368,15 @@ function getCloudManagerCacheRoot() {
   return CLOUD_MANAGER_CACHE_ROOT;
 }
 
+/** Home-relative cache path for display, portable across POSIX and Windows. */
+function getCloudManagerCacheRootDisplay() {
+  const root = getCloudManagerCacheRoot();
+  const home = os.homedir();
+  if (root === home) return '~';
+  if (root.startsWith(`${home}${path.sep}`)) return `~${path.sep}${root.slice(home.length + path.sep.length)}`;
+  return root;
+}
+
 function getCloudManagerEnvironmentDirectory(programId, environmentId) {
   return path.join(
     getCloudManagerCacheRoot(),
@@ -565,6 +618,7 @@ async function getCloudManagerCacheView(programId, environmentId) {
 
   return {
     cacheRoot: getCloudManagerCacheRoot(),
+    cacheRootDisplay: getCloudManagerCacheRootDisplay(),
     environmentDirectory,
     tiers,
     summary: {
@@ -697,6 +751,7 @@ async function downloadLogs(options) {
 
     return {
       cacheRoot: getCloudManagerCacheRoot(),
+      cacheRootDisplay: getCloudManagerCacheRootDisplay(),
       outputDirectory: environmentDirectory,
       environmentDirectory,
       downloadedFiles: cachedFiles,
@@ -816,7 +871,10 @@ function createCloudManagerTailSession(options = {}, handlers = {}) {
       }
 
       emitStatus('starting', 'Starting Cloud Manager live tail...');
-      child = spawn(AIO_BINARY, commandArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+      child = crossSpawn(AIO_BINARY, commandArgs, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true
+      });
 
       const stdoutRl = readline.createInterface({ input: child.stdout });
       stdoutRl.on('line', parseAndEmit);
@@ -1023,6 +1081,7 @@ module.exports = {
   describeDownloadedFiles,
   validateOutputDirectory,
   getCloudManagerCacheRoot,
+  getCloudManagerCacheRootDisplay,
   getCloudManagerEnvironmentDirectory,
   getCloudManagerCacheView
 };

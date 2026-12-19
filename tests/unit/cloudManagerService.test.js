@@ -12,12 +12,9 @@ jest.mock('os', () => {
   };
 });
 
-jest.mock('child_process', () => ({
-  execFile: jest.fn(),
-  spawn: jest.fn()
-}));
+jest.mock('cross-spawn', () => jest.fn());
 
-const { execFile, spawn } = require('child_process');
+const crossSpawn = require('cross-spawn');
 const {
   getAioCommandPreview,
   getEstimatedDateRange,
@@ -45,13 +42,24 @@ function createMockProcess() {
   return proc;
 }
 
+function mockAioResult(stdout = '', stderr = '', code = 0) {
+  crossSpawn.mockImplementationOnce(() => {
+    const proc = createMockProcess();
+    process.nextTick(() => {
+      if (stdout) proc.stdout.write(stdout);
+      if (stderr) proc.stderr.write(stderr);
+      proc.emit('close', code, null);
+    });
+    return proc;
+  });
+}
+
 describe('cloudManagerService', () => {
   let tempDir;
 
   beforeEach(() => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-test-'));
-    execFile.mockReset();
-    spawn.mockReset();
+    crossSpawn.mockReset();
   });
 
   afterEach(() => {
@@ -167,9 +175,7 @@ describe('cloudManagerService', () => {
     });
 
     test('throws error when no log files produced', async () => {
-      execFile.mockImplementation((cmd, args, opts, cb) => {
-        cb(null, '', '');
-      });
+      mockAioResult('', '');
 
       await expect(downloadLogs({
         days: 1,
@@ -199,10 +205,14 @@ describe('cloudManagerService', () => {
   });
 
   describe('fetchProgramsFromCloudManager', () => {
+    test('maps a failed aio process to a normalized Cloud Manager error', async () => {
+      mockAioResult('', 'auth:login required', 1);
+
+      await expect(fetchProgramsFromCloudManager()).rejects.toThrow(/aio auth:login/i);
+    });
+
     test('fetches and normalizes programs', async () => {
-      execFile.mockImplementation((cmd, args, opts, cb) => {
-        cb(null, '{"programs": [{"id": "123", "name": "Test"}]}', '');
-      });
+      mockAioResult('{"programs": [{"id": "123", "name": "Test"}]}');
 
       const result = await fetchProgramsFromCloudManager();
       expect(result).toHaveLength(1);
@@ -213,9 +223,7 @@ describe('cloudManagerService', () => {
 
   describe('fetchEnvironmentsFromCloudManager', () => {
     test('fetches and normalizes environments', async () => {
-      execFile.mockImplementation((cmd, args, opts, cb) => {
-        cb(null, '{"environments": [{"id": "env1", "name": "Dev"}]}', '');
-      });
+      mockAioResult('{"environments": [{"id": "env1", "name": "Dev"}]}');
 
       const result = await fetchEnvironmentsFromCloudManager('123');
       expect(result).toHaveLength(1);
@@ -225,9 +233,7 @@ describe('cloudManagerService', () => {
 
   describe('listAvailableLogOptions', () => {
     test('fetches and normalizes log options', async () => {
-      execFile.mockImplementation((cmd, args, opts, cb) => {
-        cb(null, JSON.stringify([{ service: 'author', name: 'aemerror' }]), '');
-      });
+      mockAioResult(JSON.stringify([{ service: 'author', name: 'aemerror' }]));
 
       const result = await listAvailableLogOptions('prog123', 'env456');
       expect(result).toHaveLength(1);
@@ -239,7 +245,7 @@ describe('cloudManagerService', () => {
   describe('createCloudManagerTailSession', () => {
     test('emits parsed tail entries and stops cleanly', async () => {
       const proc = createMockProcess();
-      spawn.mockReturnValue(proc);
+      crossSpawn.mockReturnValue(proc);
       const onStatus = jest.fn();
       const onEntry = jest.fn();
       const onStopped = jest.fn();
@@ -256,14 +262,14 @@ describe('cloudManagerService', () => {
       proc.stdout.write('29.03.2026 14:30:15.123 [qtp-1] *ERROR* [com.example.Logger] Tail error\n');
       await new Promise((resolve) => setImmediate(resolve));
 
-      expect(spawn).toHaveBeenCalledWith('aio', [
+      expect(crossSpawn).toHaveBeenCalledWith('aio', [
         'cloudmanager:environment:tail-log',
         'env123',
         'author',
         'aemerror',
         '--programId',
         'prog456'
-      ], { stdio: ['ignore', 'pipe', 'pipe'] });
+      ], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       expect(onStatus).toHaveBeenCalledWith(expect.objectContaining({ status: 'running' }));
       expect(onEntry).toHaveBeenCalledWith(expect.objectContaining({
         parsed: true,
@@ -279,7 +285,7 @@ describe('cloudManagerService', () => {
 
     test('maps aio failures to normalized Cloud Manager errors', async () => {
       const proc = createMockProcess();
-      spawn.mockReturnValue(proc);
+      crossSpawn.mockReturnValue(proc);
       const onError = jest.fn();
       const onStopped = jest.fn();
 
@@ -305,7 +311,7 @@ describe('cloudManagerService', () => {
     test('starts one tail session per selection and forwards source metadata', async () => {
       const procA = createMockProcess();
       const procB = createMockProcess();
-      spawn.mockReturnValueOnce(procA).mockReturnValueOnce(procB);
+      crossSpawn.mockReturnValueOnce(procA).mockReturnValueOnce(procB);
 
       const onEntry = jest.fn();
       const onStatus = jest.fn();
@@ -326,22 +332,22 @@ describe('cloudManagerService', () => {
       procB.stdout.write('29.03.2026 14:30:15.124 [qtp-2] *ERROR* [com.example.Publish] Publish error\n');
       await new Promise((resolve) => setImmediate(resolve));
 
-      expect(spawn).toHaveBeenNthCalledWith(1, 'aio', [
+      expect(crossSpawn).toHaveBeenNthCalledWith(1, 'aio', [
         'cloudmanager:environment:tail-log',
         'env123',
         'author',
         'aemerror',
         '--programId',
         'prog456'
-      ], { stdio: ['ignore', 'pipe', 'pipe'] });
-      expect(spawn).toHaveBeenNthCalledWith(2, 'aio', [
+      ], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      expect(crossSpawn).toHaveBeenNthCalledWith(2, 'aio', [
         'cloudmanager:environment:tail-log',
         'env123',
         'publish',
         'aemerror',
         '--programId',
         'prog456'
-      ], { stdio: ['ignore', 'pipe', 'pipe'] });
+      ], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       expect(onEntry).toHaveBeenCalledWith(expect.objectContaining({
         sourceLabel: 'author/aemerror',
         service: 'author',
@@ -365,7 +371,7 @@ describe('cloudManagerService', () => {
     test('keeps remaining sources running after one source fails', async () => {
       const procA = createMockProcess();
       const procB = createMockProcess();
-      spawn.mockReturnValueOnce(procA).mockReturnValueOnce(procB);
+      crossSpawn.mockReturnValueOnce(procA).mockReturnValueOnce(procB);
 
       const onError = jest.fn();
       const onStatus = jest.fn();
@@ -403,7 +409,7 @@ describe('cloudManagerService', () => {
     test('does not stop the group while another source is still idle', async () => {
       const procA = createMockProcess();
       const procB = createMockProcess();
-      spawn.mockReturnValueOnce(procA).mockReturnValueOnce(procB);
+      crossSpawn.mockReturnValueOnce(procA).mockReturnValueOnce(procB);
 
       const onError = jest.fn();
       const onStopped = jest.fn();
@@ -434,7 +440,7 @@ describe('cloudManagerService', () => {
     test('ignores late entries after the group session is stopped', async () => {
       const procA = createMockProcess();
       const procB = createMockProcess();
-      spawn.mockReturnValueOnce(procA).mockReturnValueOnce(procB);
+      crossSpawn.mockReturnValueOnce(procA).mockReturnValueOnce(procB);
 
       const onEntry = jest.fn();
       const onStopped = jest.fn();

@@ -10,6 +10,7 @@ const {
   downloadLogs,
   describeDownloadedFiles,
   getCloudManagerCacheRoot,
+  getCloudManagerCacheRootDisplay,
   getCloudManagerCacheView
 } = require('../services/cloudManagerService');
 const { sanitizeErrorMessage } = require('../utils/files');
@@ -99,13 +100,7 @@ function createCloudManagerRouter() {
 
   router.get('/cloudmanager/auth-check', async (_req, res) => {
     try {
-      const { execFile } = require('child_process');
-      await new Promise((resolve, reject) => {
-        execFile('aio', ['cloudmanager:list-programs', '--json'], { maxBuffer: 1024 * 1024 }, (error) => {
-          if (error) reject(error instanceof Error ? error : new Error(String(error)));
-          else resolve();
-        });
-      });
+      await fetchProgramsFromCloudManager();
       res.json({ success: true, authenticated: true });
     } catch (error) {
       const message = String(error.message || '');
@@ -123,7 +118,11 @@ function createCloudManagerRouter() {
 
   router.get('/cloudmanager/cache-root', async (_req, res) => {
     try {
-      res.json({ success: true, cacheRoot: getCloudManagerCacheRoot() });
+      res.json({
+        success: true,
+        cacheRoot: getCloudManagerCacheRoot(),
+        cacheRootDisplay: getCloudManagerCacheRootDisplay()
+      });
     } catch (error) {
       res.json({ success: false, error: sanitizeErrorMessage(error.message) });
     }
@@ -185,7 +184,13 @@ function createCloudManagerRouter() {
   router.get('/cloudmanager/programs', async (_req, res) => {
     try {
       const programs = await fetchProgramsFromCloudManager();
-      res.json({ success: true, programs, loadedAt: new Date().toISOString(), cacheRoot: getCloudManagerCacheRoot() });
+      res.json({
+        success: true,
+        programs,
+        loadedAt: new Date().toISOString(),
+        cacheRoot: getCloudManagerCacheRoot(),
+        cacheRootDisplay: getCloudManagerCacheRootDisplay()
+      });
     } catch (error) {
       res.json({ success: false, error: sanitizeErrorMessage(error.message) });
     }

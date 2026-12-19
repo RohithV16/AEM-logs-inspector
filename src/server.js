@@ -199,7 +199,7 @@ function startServer() {
     const opener = process.platform === 'darwin'
       ? 'open'
       : process.platform === 'win32'
-        ? 'cmd'
+        ? (process.env.ComSpec || 'cmd.exe')
         : 'xdg-open';
 
     const args = process.platform === 'win32'
