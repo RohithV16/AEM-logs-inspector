@@ -38,6 +38,9 @@ test.describe('AEM Log Inspector E2E Tests', () => {
     await page.locator('#loggerFilter').fill(config.filters.logger_pattern);
     await page.locator('#applyFiltersBtn').click();
     await awaitFilterApply(page);
+
+    await expect(page.locator('#loggerFilter')).toHaveValue(config.filters.logger_pattern);
+    await expect(page.locator('#resultWorkspace')).toBeVisible();
   });
 
   test('should display timeline chart after analysis', async ({ page }) => {
@@ -90,6 +93,9 @@ test.describe('AEM Log Inspector E2E Tests', () => {
     await page.locator('#endDate').fill(config.filters.date.end);
     await page.locator('#applyFiltersBtn').click();
     await awaitFilterApply(page);
+
+    await expect(page.locator('#startDate')).toHaveValue(config.filters.date.start);
+    await expect(page.locator('#endDate')).toHaveValue(config.filters.date.end);
   });
 
   test('should toggle between log level filters', async ({ page }) => {
@@ -112,6 +118,8 @@ test.describe('AEM Log Inspector E2E Tests', () => {
     await page.locator('#rawSearchInput').fill(config.filters.regex_search);
     await page.locator('#rawSearchBtn').click();
     await awaitFilterApply(page);
+
+    await expect(page.locator('#rawSearchInput')).toHaveValue(config.filters.regex_search);
   });
 
   test('should toggle log level visibility', async ({ page }) => {

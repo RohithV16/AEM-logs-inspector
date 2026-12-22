@@ -171,6 +171,7 @@ describe('tailer - watchLogFile', () => {
 
     setTimeout(() => {
       controller.close();
+      expect(callCount).toBeGreaterThan(0);
       done();
     }, 150);
   });
@@ -182,7 +183,8 @@ describe('tailer - watchLogFile', () => {
     const controller = watchLogFile(tempFile, () => {});
 
     fs.writeFileSync(tempFile, 'truncated');
-    controller.close();
+    expect(() => controller.close()).not.toThrow();
+    expect(fs.readFileSync(tempFile, 'utf8')).toBe('truncated');
   });
 });
 

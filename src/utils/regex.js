@@ -46,7 +46,10 @@ function isSafeRegex(pattern) {
     // Using repeated 'a' triggers backtracking in most regex engines
     const testInput = 'a'.repeat(50) + '!';
     const start = Date.now();
-    regex.test(testInput);
+    // The match result is irrelevant; the call exists to time the engine on a
+    // worst-case input. Consume it so a dead-store rule cannot delete the probe.
+    const probeMatched = regex.test(testInput);
+    void probeMatched;
     if (Date.now() - start > REGEX_TIMEOUT_MS) {
       return { error: 'Pattern too slow (execution timeout)' };
     }

@@ -3,6 +3,18 @@
   "version": "1.0.0",
   "description": "AEM Log Analyzer - CLI and Dashboard for analyzing Adobe Experience Manager logs",
   "main": "src/index.js",
+  "bin": {
+    "aem-log-analyzer": "src/index.js"
+  },
+  "files": [
+    "src",
+    "public",
+    "README.md",
+    "LOG-TYPES.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/RohithV16/AEM-logs-inspector"
@@ -24,11 +36,12 @@
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:headed": "playwright test --headed",
     "test:api": "node scripts/test-api.js",
-    "test:api:start": "npm run dashboard & PID=$!; sleep 3; node scripts/test-api.js; kill $PID",
-    "lint": "eslint src/**/*.js"
+    "test:api:start": "node scripts/test-api-start.js",
+    "lint": "eslint src"
   },
   "dependencies": {
     "chart.js": "^4.5.1",
+    "cross-spawn": "^7.1.2",
     "express": "^4.18.2",
     "express-rate-limit": "^7.1.5",
     "jspdf": "^4.2.1",

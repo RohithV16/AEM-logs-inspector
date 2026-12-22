@@ -3,7 +3,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 
-const { analyzeLogFileStream } = require('../../src/analyzer');
+const { analyzeResolvedLogFile } = require('../../src/services/logAnalysisService');
 const { createLogStream } = require('../../src/parser');
 const { resolveAnalysisTargets } = require('../../src/utils/files');
 
@@ -41,12 +41,12 @@ describe('uppercase .GZ compressed logs', () => {
     expect(entries.some(entry => entry.level === 'ERROR')).toBe(true);
   });
 
-  test('analyzeLogFileStream returns the same rows for .GZ as for .gz', async () => {
-    const lower = await analyzeLogFileStream(writeGz('lower.log.gz'));
-    const upper = await analyzeLogFileStream(writeGz('UPPER.LOG.GZ'));
+  test('the analysis returns the same rows for .GZ as for .gz', async () => {
+    const lower = await analyzeResolvedLogFile(writeGz('lower.log.gz'));
+    const upper = await analyzeResolvedLogFile(writeGz('UPPER.LOG.GZ'));
 
-    expect(lower.length).toBeGreaterThan(0);
-    expect(upper.length).toBe(lower.length);
+    expect(lower.payload.summary.totalLines).toBeGreaterThan(0);
+    expect(upper.payload.summary.totalLines).toBe(lower.payload.summary.totalLines);
   });
 
   test('resolveAnalysisTargets keeps an uppercase archive-free .GZ target', () => {

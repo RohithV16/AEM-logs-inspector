@@ -7,6 +7,7 @@ const { STREAM_THRESHOLD } = require('../utils/constants');
 const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
 const { toNumericBound } = require('../utils/filters');
 const { getHourBucket } = require('./correlationService');
+const { compareStrings } = require('../utils/sort');
 
 /* === Core Analysis === */
 
@@ -148,17 +149,22 @@ async function analyzeCDNLogFromStream(stream, filePath, onProgress) {
       totalRequests,
       avgTtfb,
       avgTtlb,
+      // How many rows actually carried a timing value. avgTtfb/avgTtlb stay 0
+      // for API compatibility (issue #21); the CLI uses these counts to tell
+      // "no sample" from a measured 0 ms.
+      ttfbSamples: ttfbTimes.length,
+      ttlbSamples: ttlbTimes.length,
       cacheHitRatio,
       cacheHits,
       cacheMisses
     },
     filterOptions: {
-      methods: Object.keys(methods).sort(),
-      statuses: Object.keys(statuses).map(s => parseInt(s)).sort((a, b) => a - b),
-      cacheStatuses: Object.keys(cacheStatuses).sort(),
-      countries: Object.keys(countries).sort(),
-      pops: Object.keys(pops).sort(),
-      hosts: Object.keys(hosts).sort()
+      methods: Object.keys(methods).sort(compareStrings),
+      statuses: Object.keys(statuses).map(s => Number.parseInt(s)).sort((a, b) => a - b),
+      cacheStatuses: Object.keys(cacheStatuses).sort(compareStrings),
+      countries: Object.keys(countries).sort(compareStrings),
+      pops: Object.keys(pops).sort(compareStrings),
+      hosts: Object.keys(hosts).sort(compareStrings)
     },
     methods,
     statuses,
@@ -177,7 +183,8 @@ async function analyzeCDNLogFromStream(stream, filePath, onProgress) {
 }
 
 async function analyzeCDNLog(filePath, onProgress, options = {}) {
-  if (shouldUseWorkerForAnalysis(filePath, options)) {
+  const useWorker = Boolean(shouldUseWorkerForAnalysis(filePath, options));
+  if (useWorker) {
     return runAnalysisWorker(filePath, onProgress);
   }
 
@@ -203,7 +210,7 @@ async function analyzeCDNLog(filePath, onProgress, options = {}) {
  * @returns {function} Filter function that returns true for matching entries
  */
 function buildCDNFilter(filters = {}) {
-  const { method, status, cache, country, pop, host, minTtfb, maxTtfb, minTtlb, maxTtlb, from, to, search } = filters;
+  const { method, status, cache, country, clientIp, pop, host, minTtfb, maxTtfb, minTtlb, maxTtlb, from, to, search } = filters;
   const targetStatus = toNumericBound(status);
   const targetMinTtfb = toNumericBound(minTtfb);
   const targetMaxTtfb = toNumericBound(maxTtfb);
@@ -228,6 +235,9 @@ function buildCDNFilter(filters = {}) {
     if (targetStatus !== null && entry.status !== targetStatus) return false;
     if (cache && entry.cache !== cache) return false;
     if (country && entry.clientCountry !== country) return false;
+    // The batch matcher and the CDN payload publish clientIp as a chip; this
+    // filter ignored it, so the same selection returned every row (IMP-05).
+    if (clientIp && entry.clientIp !== clientIp) return false;
     if (pop && entry.pop !== pop) return false;
     if (host && entry.host !== host) return false;
     if (targetMinTtfb !== null && (entry.ttfb || 0) < targetMinTtfb) return false;

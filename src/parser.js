@@ -1,5 +1,6 @@
 /* === AEM Error Log Parsing === */
 const fs = require('fs');
+const path = require('path');
 const readline = require('readline');
 const zlib = require('zlib');
 const { resolveLogTypeFromFileName, getLogFamily } = require('./logTypes');
@@ -9,7 +10,7 @@ const { resolveLogTypeFromFileName, getLogFamily } = require('./logTypes');
  * Example: 05.04.2026 00:00:00.000 [cm-p12345-e67890-aem-author-5795b955bb-6slp7] *INFO* [sling-default-5-...] com.example.Logger msg
  * Groups: 1=timestamp, 2=pod, 3=level, 4=thread, 5=loggerCandidate, 6=messageCandidate
  */
-const LOG_PATTERN_CLOUD = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[(cm-p[^\]]+)\] \*(\w+)\* \[([^\]]+)\] (?:([a-zA-Z][a-zA-Z0-9_.<>$]*) )?([\s\S]+)$/;
+const LOG_PATTERN_CLOUD = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}(?:\.\d+)?) \[(cm-p[^\]]+)\] \*(\w+)\* \[([^\]]+)\] (?:([a-zA-Z][a-zA-Z0-9_.<>$]*) )?([\s\S]+)$/;
 
 /**
  * Simple logger format: timestamp [thread-id] *LEVEL* [logger-class] message
@@ -17,7 +18,7 @@ const LOG_PATTERN_CLOUD = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[(cm
  * Example: 29.03.2026 00:00:00.000 [thread-1] *ERROR* [com.example.Component] Something went wrong
  * Groups: 1=timestamp, 2=thread, 3=level, 4=logger, 5=message
  */
-const LOG_PATTERN_SIMPLE = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[([^\]]+)\] \*(\w+)\* \[([^\]]+)\] (.+)$/;
+const LOG_PATTERN_SIMPLE = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}(?:\.\d+)?) \[([^\]]+)\] \*(\w+)\* \[([^\]]+)\] (.+)$/;
 
 /**
  * HTTP context format: timestamp [thread-id] *LEVEL* [ip [requestId] METHOD path HTTP/version] logger message
@@ -26,7 +27,7 @@ const LOG_PATTERN_SIMPLE = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[([
  * Example: 09.02.2026 23:59:07.330 [qtp-1] *ERROR* [208.127.46.120 [1770681547310] GET /content/site HTTP/1.1] com.example.Logger msg
  * Groups: 1=timestamp, 2=thread, 3=level, 4=threadName(=ip context), 5=loggerCandidate, 6=message
  */
-const LOG_PATTERN_HTTP = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) \[([^\]]+)\] \*(\w+)\* \[(\d{1,3}(?:\.\d{1,3}){3} \[\d+\] (?:HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS) \S+ HTTP\/[\d.]+)\] ([a-zA-Z][a-zA-Z0-9_.<>]*) (.+)$/;
+const LOG_PATTERN_HTTP = /^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}(?:\.\d+)?) \[([^\]]+)\] \*(\w+)\* \[(\d{1,3}(?:\.\d{1,3}){3} \[\d+\] (?:HEAD|GET|POST|PUT|DELETE|PATCH|OPTIONS) \S+ HTTP\/[\d.]+)\] ([a-zA-Z][a-zA-Z0-9_.<>]*) (.+)$/;
 /**
  * ISO-8601 error line: timestamp *LEVEL* logger message
  * The fractional part is optional and the zone is any ISO offset — AEM writes
@@ -73,8 +74,18 @@ const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(
  * count, so it must parse (method/url degrade to empty) instead of being
  * dropped — a scan-heavy publish log is mostly those lines and used to be
  * rejected as "Unknown log format".
+ *
+ * Parsing is done by the linear scanner in `parseAccessFields()` below instead
+ * of one large regex: the old pattern had overlapping quantifiers and Sonar
+ * S8786 flagged it for potential super-linear backtracking on long lines.
+ * `ACCESS_LINE_PATTERN` stays as a `.test()`-compatible wrapper for callers
+ * that imported the historical names.
  */
-const ACCESS_LINE_PATTERN = /^("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+("?[^\s"]+(?:,\s*[^\s"]+)*"?)\s+(\S+)\s+\[?(\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\]?\s+"(-|[A-Z]+)\s*(\S*?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3}|-)\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)"\s+"((?:[^"\\]|\\.)*)")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
+function matchesAccessLine(line) {
+  return parseAccessFields(String(line || '').trim()) !== null;
+}
+
+const ACCESS_LINE_PATTERN = { test: matchesAccessLine };
 // Historical names: both families share the record shape, only the pod prefix differs.
 const APACHE_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
 const AEM_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
@@ -194,8 +205,8 @@ function parseRequestTimestamp(ts) {
   // host's offset (IST on a developer machine, UTC on CI).
   const offsetMinutes = (zone[0] === '-' ? -1 : 1) * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(3, 5)));
   return new Date(Date.UTC(
-    parseInt(year, 10), month, parseInt(day, 10),
-    parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10)
+    Number.parseInt(year, 10), month, Number.parseInt(day, 10),
+    Number.parseInt(hour, 10), Number.parseInt(min, 10), Number.parseInt(sec, 10)
   ) - offsetMinutes * 60 * 1000);
 }
 
@@ -213,19 +224,19 @@ function parseDispatcherTimestamp(ts) {
       return parseRequestTimestamp(`${day}/${mon}/${year}:${hour}:${min}:${sec} ${zone}`);
     }
     // No zone: treat as local, matching the classic dispatcher timestamp.
-    return new Date(parseInt(year, 10), month, parseInt(day, 10),
-      parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10));
+    return new Date(Number.parseInt(year, 10), month, Number.parseInt(day, 10),
+      Number.parseInt(hour, 10), Number.parseInt(min, 10), Number.parseInt(sec, 10));
   }
 
   const match = value.match(/^([A-Za-z]{3})\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})$/);
   if (!match) {
     const d = new Date(ts);
-    return isNaN(d.getTime()) ? null : d;
+    return Number.isNaN(d.getTime()) ? null : d;
   }
   const [, , mon, day, hour, min, sec, year] = match;
   const month = MONTH_NAMES_MAP[mon];
   if (month === undefined) return null;
-  return new Date(parseInt(year, 10), month, parseInt(day, 10), parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10));
+  return new Date(Number.parseInt(year, 10), month, Number.parseInt(day, 10), Number.parseInt(hour, 10), Number.parseInt(min, 10), Number.parseInt(sec, 10));
 }
 
 function parseHttpdErrorTimestamp(ts) {
@@ -233,16 +244,16 @@ function parseHttpdErrorTimestamp(ts) {
   const match = String(ts).trim().match(/^([A-Za-z]{3})\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?\s+(\d{4})$/);
   if (!match) {
     const d = new Date(ts);
-    return isNaN(d.getTime()) ? null : d;
+    return Number.isNaN(d.getTime()) ? null : d;
   }
   const [, , mon, day, hour, min, sec, microsec, year] = match;
   const month = MONTH_NAMES_MAP[mon];
   if (month === undefined) return null;
   let millis = 0;
   if (microsec) {
-    millis = Math.floor(parseFloat(`0.${microsec}`) * 1000);
+    millis = Math.floor(Number.parseFloat(`0.${microsec}`) * 1000);
   }
-  return new Date(parseInt(year, 10), month, parseInt(day, 10), parseInt(hour, 10), parseInt(min, 10), parseInt(sec, 10), millis);
+  return new Date(Number.parseInt(year, 10), month, Number.parseInt(day, 10), Number.parseInt(hour, 10), Number.parseInt(min, 10), Number.parseInt(sec, 10), millis);
 }
 
 /**
@@ -408,7 +419,7 @@ function buildUnsupportedSignature(filePath, sampleLines = [], detectedBy = 'con
     consideredLines: meta.consideredLines !== undefined ? meta.consideredLines : sampleLines.length,
     matchRatio: meta.matchRatio || 0,
     warning: '',
-    fileName: String(filePath || '').split('/').pop() || String(filePath || '')
+    fileName: path.basename(String(filePath || '')) || String(filePath || '')
   };
 }
 
@@ -439,7 +450,7 @@ function buildSignatureFromLogType(logType, detectedBy = 'filename', sampleLines
     consideredLines: Number(meta.consideredLines || 0),
     matchRatio: Number(meta.matchRatio || 0),
     warning: meta.warning || '',
-    fileName: String(meta.fileName || '').split('/').pop() || String(meta.fileName || '')
+    fileName: path.basename(String(meta.fileName || '')) || String(meta.fileName || '')
   };
 }
 
@@ -456,6 +467,7 @@ function readLogSampleLines(filePath, maxLines = DETECTION_SAMPLE_LINES) {
     const isGz = isGzipPath(filePath);
     let source;
     try {
+      // NOSONAR -- filePath is validated at the API/CLI boundary; reading the selected local file is the tool's purpose.
       const fileStream = fs.createReadStream(filePath);
       source = isGz ? fileStream.pipe(zlib.createGunzip()) : fileStream;
     } catch (error) {
@@ -642,7 +654,7 @@ async function detectLogSignature(filePath) {
       matchRatio,
       warning: `This file holds several formats (${detail} of ${considered} sampled lines). Every record is analysed with its own parser.`,
       mixedTypes: presentTypes,
-      fileName: String(filePath || '').split('/').pop() || String(filePath || '')
+      fileName: path.basename(String(filePath || '')) || String(filePath || '')
     };
   }
 
@@ -705,7 +717,7 @@ function isErrorOrWarn(entry) {
  */
 function parseLogFile(filePath) {
   const content = fs.readFileSync(filePath, 'utf-8');
-  const lines = content.split('\n');
+  const lines = content.split(/\r?\n/);
   
   const entries = [];
   let current = null;
@@ -736,7 +748,7 @@ function parseLogFile(filePath) {
  */
 function parseAllLevels(filePath) {
   const content = fs.readFileSync(filePath, 'utf-8');
-  const lines = content.split('\n');
+  const lines = content.split(/\r?\n/);
   
   const entries = [];
   let current = null;
@@ -861,11 +873,319 @@ function unescapeLogField(value) {
   return String(value || '').replace(/\\(.)/g, '$1');
 }
 
+function isLogWhitespace(ch) {
+  return ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === '\f' || ch === '\v';
+}
+
+function skipLogWhitespace(text, start) {
+  let pos = start;
+  while (pos < text.length && isLogWhitespace(text[pos])) pos++;
+  return pos;
+}
+
+function isAsciiLetter(ch) {
+  return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+}
+
+function isAsciiDigit(ch) {
+  return ch >= '0' && ch <= '9';
+}
+
+/**
+ * Reads one CLF prefix token. The token may be quoted and may carry an
+ * X-Forwarded-For chain (`10.0.0.6, 172.16.0.9` or `"10.0.0.6, 172.16.0.9"`),
+ * with at most 8 comma-separated hops of up to 64 characters each. Scanning
+ * linearly avoids the backtracking that a nested regex quantifier allowed.
+ */
+function readAccessChainToken(text, start) {
+  let pos = start;
+  const quoted = text[pos] === '"';
+  if (quoted) pos++;
+
+  const atomStart = pos;
+  while (pos < text.length && !isLogWhitespace(text[pos]) && text[pos] !== '"') pos++;
+  if (pos === atomStart) return null;
+
+  let chains = 0;
+  while (chains < 8) {
+    // The previous atom ended in a comma and the chain continues after spaces.
+    if (text[pos - 1] === ',' && pos < text.length && isLogWhitespace(text[pos])) {
+      let next = skipLogWhitespace(text, pos);
+      const tokenStart = next;
+      while (next < text.length && !isLogWhitespace(text[next]) && text[next] !== '"' && text[next] !== ',') {
+        next++;
+        if (next - tokenStart > 64) return null;
+      }
+      if (next === tokenStart) return null;
+      pos = next;
+      chains++;
+      continue;
+    }
+    // A comma directly after the atom starts the next hop.
+    if (pos < text.length && text[pos] === ',') {
+      let next = skipLogWhitespace(text, pos + 1);
+      const tokenStart = next;
+      while (next < text.length && !isLogWhitespace(text[next]) && text[next] !== '"' && text[next] !== ',') {
+        next++;
+        if (next - tokenStart > 64) return null;
+      }
+      if (next === tokenStart) return null;
+      pos = next;
+      chains++;
+      continue;
+    }
+    break;
+  }
+
+  if (quoted) {
+    if (text[pos] !== '"') return null;
+    const value = text.slice(start, pos + 1);
+    return { value, end: pos + 1 };
+  }
+
+  return { value: text.slice(start, pos), end: pos };
+}
+
+/** Reads the optional request timing column: `<number>[ms|us|s]` to end of line. */
+function readAccessTimingToken(text, start) {
+  let pos = start;
+  if (!isAsciiDigit(text[pos])) return null;
+  while (pos < text.length && isAsciiDigit(text[pos])) pos++;
+  if (text[pos] === '.') {
+    pos++;
+    if (!isAsciiDigit(text[pos])) return null;
+    while (pos < text.length && isAsciiDigit(text[pos])) pos++;
+  }
+  const number = text.slice(start, pos);
+  const remainder = text.slice(pos);
+  if (remainder === '') return { number, unit: undefined, end: pos };
+  if (remainder === 'ms' || remainder === 'us' || remainder === 's') {
+    return { number, unit: remainder, end: text.length };
+  }
+  return null;
+}
+
+/** Reads a quoted field supporting `\"` and `\\` escapes, capped at 2048 units. */
+function readEscapedQuotedField(text, start) {
+  if (text[start] !== '"') return null;
+  let pos = start + 1;
+  let units = 0;
+  while (pos < text.length) {
+    const ch = text[pos];
+    if (ch === '"') {
+      return { value: text.slice(start + 1, pos), end: pos + 1 };
+    }
+    if (ch === '\\') {
+      if (pos + 1 >= text.length) return null;
+      pos += 2;
+    } else {
+      pos++;
+    }
+    units++;
+    if (units > 2048) return null;
+  }
+  return null;
+}
+
+function readAccessTimestamp(text, start) {
+  let pos = start;
+  if (text[pos] === '[') pos++;
+  const valueStart = pos;
+  if (!isAsciiDigit(text[pos]) || !isAsciiDigit(text[pos + 1])) return null;
+  pos += 2;
+  if (text[pos] !== '/') return null;
+  pos++;
+  if (!isAsciiLetter(text[pos]) || !isAsciiLetter(text[pos + 1]) || !isAsciiLetter(text[pos + 2])) return null;
+  pos += 3;
+  if (text[pos] !== '/') return null;
+  pos++;
+  for (let i = 0; i < 4; i++) {
+    if (!isAsciiDigit(text[pos + i])) return null;
+  }
+  pos += 4;
+  for (let i = 0; i < 3; i++) {
+    if (text[pos] !== ':') return null;
+    pos++;
+    if (!isAsciiDigit(text[pos]) || !isAsciiDigit(text[pos + 1])) return null;
+    pos += 2;
+  }
+  const whitespaceStart = pos;
+  pos = skipLogWhitespace(text, pos);
+  if (pos === whitespaceStart) return null;
+  if (text[pos] !== '+' && text[pos] !== '-') return null;
+  pos++;
+  for (let i = 0; i < 4; i++) {
+    if (!isAsciiDigit(text[pos + i])) return null;
+  }
+  pos += 4;
+  const value = text.slice(valueStart, pos);
+  if (text[pos] === ']') pos++;
+  return { value, end: pos };
+}
+
+function readAccessRequestField(inner) {
+  if (inner === '-') {
+    return { method: '-', url: '', version: undefined };
+  }
+  let pos = 0;
+  while (pos < inner.length && inner[pos] >= 'A' && inner[pos] <= 'Z') pos++;
+  if (pos === 0) return null;
+  const method = inner.slice(0, pos);
+  pos = skipLogWhitespace(inner, pos);
+  const rest = inner.slice(pos);
+
+  let url = rest;
+  let version;
+  let lastSpace = rest.length - 1;
+  while (lastSpace >= 0 && !isLogWhitespace(rest[lastSpace])) lastSpace--;
+  if (lastSpace >= 0) {
+    const versionToken = rest.slice(lastSpace + 1);
+    if (versionToken.startsWith('HTTP/') && versionToken.length > 5) {
+      const candidate = versionToken.slice(5);
+      let validVersion = true;
+      for (let i = 0; i < candidate.length; i++) {
+        if (!isAsciiDigit(candidate[i]) && candidate[i] !== '.') {
+          validVersion = false;
+          break;
+        }
+      }
+      if (validVersion) {
+        let runStart = lastSpace;
+        while (runStart > 0 && isLogWhitespace(rest[runStart - 1])) runStart--;
+        url = rest.slice(0, runStart);
+        version = candidate;
+      }
+    }
+  }
+
+  for (let i = 0; i < url.length; i++) {
+    if (isLogWhitespace(url[i])) return null;
+  }
+  return { method, url, version };
+}
+
+function parseAccessFields(text) {
+  if (!text) return null;
+  let pos = 0;
+
+  const first = readAccessChainToken(text, pos);
+  if (!first) return null;
+  pos = skipLogWhitespace(text, first.end);
+  if (pos === first.end) return null;
+
+  const second = readAccessChainToken(text, pos);
+  if (!second) return null;
+  pos = skipLogWhitespace(text, second.end);
+  if (pos === second.end) return null;
+
+  const thirdStart = pos;
+  while (pos < text.length && !isLogWhitespace(text[pos])) pos++;
+  if (pos === thirdStart) return null;
+  const third = text.slice(thirdStart, pos);
+
+  const afterThird = skipLogWhitespace(text, pos);
+  if (afterThird === pos) return null;
+  pos = afterThird;
+
+  const timestamp = readAccessTimestamp(text, pos);
+  if (!timestamp) return null;
+  pos = skipLogWhitespace(text, timestamp.end);
+  if (pos === timestamp.end) return null;
+
+  if (text[pos] !== '"') return null;
+  const requestClose = text.indexOf('"', pos + 1);
+  if (requestClose < 0) return null;
+  const request = readAccessRequestField(text.slice(pos + 1, requestClose));
+  if (!request) return null;
+  pos = requestClose + 1;
+
+  const afterRequest = skipLogWhitespace(text, pos);
+  if (afterRequest === pos) return null;
+  pos = afterRequest;
+
+  const statusStart = pos;
+  while (pos < text.length && !isLogWhitespace(text[pos])) pos++;
+  const status = text.slice(statusStart, pos);
+  if (!(status === '-' || (status.length === 3 && isAsciiDigit(status[0]) && isAsciiDigit(status[1]) && isAsciiDigit(status[2])))) {
+    return null;
+  }
+  const afterStatus = skipLogWhitespace(text, pos);
+  if (afterStatus === pos) return null;
+  pos = afterStatus;
+
+  const bytesStart = pos;
+  while (pos < text.length && !isLogWhitespace(text[pos])) pos++;
+  if (pos === bytesStart) return null;
+  const bytesToken = text.slice(bytesStart, pos);
+
+  let referrer;
+  let userAgent;
+  let responseTimeToken;
+  let responseUnit;
+
+  if (pos < text.length) {
+    const afterBytes = skipLogWhitespace(text, pos);
+    if (afterBytes === pos) return null;
+    pos = afterBytes;
+
+    if (text[pos] === '"') {
+      const referrerField = readEscapedQuotedField(text, pos);
+      if (!referrerField) return null;
+      referrer = referrerField.value;
+      pos = referrerField.end;
+      const afterReferrer = skipLogWhitespace(text, pos);
+      if (afterReferrer === pos) return null;
+      pos = afterReferrer;
+
+      const userAgentField = readEscapedQuotedField(text, pos);
+      if (!userAgentField) return null;
+      userAgent = userAgentField.value;
+      pos = userAgentField.end;
+
+      if (pos < text.length) {
+        const afterUserAgent = skipLogWhitespace(text, pos);
+        if (afterUserAgent === pos) return null;
+        pos = afterUserAgent;
+        const timing = readAccessTimingToken(text, pos);
+        if (!timing) return null;
+        responseTimeToken = timing.number;
+        responseUnit = timing.unit;
+        pos = timing.end;
+      }
+    } else {
+      const timing = readAccessTimingToken(text, pos);
+      if (!timing) return null;
+      responseTimeToken = timing.number;
+      responseUnit = timing.unit;
+      pos = timing.end;
+    }
+  }
+
+  if (pos !== text.length) return null;
+
+  return [
+    text,
+    first.value,
+    second.value,
+    third,
+    timestamp.value,
+    request.method,
+    request.url,
+    request.version,
+    status,
+    bytesToken,
+    referrer,
+    userAgent,
+    responseTimeToken,
+    responseUnit
+  ];
+}
+
 function parseAccessLine(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed) return null;
 
-  const match = trimmed.match(ACCESS_LINE_PATTERN);
+  const match = parseAccessFields(trimmed);
   if (!match) return null;
 
   const [
@@ -878,8 +1198,8 @@ function parseAccessLine(line) {
   const httpVersion = httpVersionRaw
     ? (httpVersionRaw.startsWith('HTTP/') ? httpVersionRaw : `HTTP/${httpVersionRaw}`)
     : '';
-  const bytes = bytesToken && bytesToken !== '-' && !isNaN(parseInt(bytesToken, 10))
-    ? parseInt(bytesToken, 10)
+  const bytes = bytesToken && bytesToken !== '-' && !Number.isNaN(Number.parseInt(bytesToken, 10))
+    ? Number.parseInt(bytesToken, 10)
     : 0;
   const responseTime = normalizeAccessDuration(responseTimeToken, responseUnit);
 
@@ -910,7 +1230,7 @@ function parseAccessLine(line) {
     method: requestMethod,
     url: requestUrl,
     httpVersion,
-    status: status === '-' ? null : parseInt(status, 10),
+    status: status === '-' ? null : Number.parseInt(status, 10),
     bytes,
     responseTime,
     referrer: referrer ? unescapeLogField(referrer) : '',
@@ -931,10 +1251,12 @@ async function* createAccessLogStream(filePath) {
 
   if (isGz) {
     const gzip = zlib.createGunzip();
+    // NOSONAR -- filePath is validated at the API/CLI boundary; reading the selected local file is the tool's purpose.
     const fileStream = fs.createReadStream(filePath);
     fileStream.pipe(gzip);
     stream = gzip;
   } else {
+    // NOSONAR -- same validated local log path as the gzip branch above.
     stream = fs.createReadStream(filePath, { encoding: 'utf-8', highWaterMark: STREAM_HIGH_WATER_MARK });
   }
 
@@ -985,9 +1307,9 @@ function parseRequestLine(line) {
       type: 'response',
       timestamp: match[1],
       threadId: match[2],
-      status: parseInt(match[3]),
+      status: Number.parseInt(match[3]),
       contentType: match[4],
-      responseTime: parseInt(match[5]),  // Critical for performance analysis
+      responseTime: Number.parseInt(match[5]),  // Critical for performance analysis
       pod: match[6] || '',
       direction: 'inbound'
     };
@@ -1153,6 +1475,46 @@ async function* createCDNLogStreamFromLines(lines) {
 
 /* === Dispatcher Log Parsing === */
 
+/* Parses the quoted request prefix of a dispatcher message without a regex:
+   `"METHOD url HTTP/x.y"` or `"METHOD url"`. The old pattern combined an
+   optional HTTP-version group with a trailing wildcard and was flagged by
+   Sonar S8786 for potential super-linear backtracking. */
+function parseDispatcherRequestLine(message) {
+  if (!message || message[0] !== '"') return null;
+  const quoteEnd = message.indexOf('"', 1);
+  if (quoteEnd <= 1) return null;
+  const inner = message.slice(1, quoteEnd);
+
+  let pos = 0;
+  while (pos < inner.length && inner[pos] >= 'A' && inner[pos] <= 'Z') pos++;
+  if (pos === 0) return null;
+  const method = inner.slice(0, pos);
+
+  const urlStart = skipLogWhitespace(inner, pos);
+  if (urlStart === pos) return null;
+  pos = urlStart;
+  const tokenStart = pos;
+  while (pos < inner.length && !isLogWhitespace(inner[pos])) pos++;
+  if (pos === tokenStart) return null;
+  const url = inner.slice(tokenStart, pos);
+
+  let httpVersion = '';
+  if (pos < inner.length) {
+    const versionStart = skipLogWhitespace(inner, pos);
+    if (versionStart === pos || versionStart >= inner.length) return null;
+    const versionToken = inner.slice(versionStart);
+    if (!versionToken.startsWith('HTTP/') || versionToken.length <= 5) return null;
+    const candidate = versionToken.slice(5);
+    for (let i = 0; i < candidate.length; i++) {
+      if (!isAsciiDigit(candidate[i]) && candidate[i] !== '.') return null;
+    }
+    httpVersion = versionToken;
+  }
+
+  const rest = message.slice(quoteEnd + 1).replace(/^\s+/, '');
+  return { method, url, httpVersion, rest };
+}
+
 /**
  * Parses a single Dispatcher log line
  * Format: [Day Mon DD HH:MM:SS YYYY] [LEVEL] [pid %d (tid %d)] <message>
@@ -1186,8 +1548,8 @@ function parseDispatcherLine(line) {
   if (bracketToken) {
     const pidMatch = bracketToken.match(/^pid\s+(\d+)(?:\s+\(tid\s+(\d+)\))?$/);
     if (pidMatch) {
-      pid = parseInt(pidMatch[1], 10);
-      tid = pidMatch[2] ? parseInt(pidMatch[2], 10) : null;
+      pid = Number.parseInt(pidMatch[1], 10);
+      tid = pidMatch[2] ? Number.parseInt(pidMatch[2], 10) : null;
     } else {
       pod = bracketToken.trim();
     }
@@ -1221,12 +1583,12 @@ function parseDispatcherLine(line) {
   //    classic: "METHOD url HTTP/x.y" <cache> <content-type> <time>ms [farm/renderer]
   //    CM/AMS : "METHOD url" - 475ms [farm/0] [action miss] "host"   (status and
   //             HTTP version can be absent, durations can be negative)
-  const reqMatch = message.match(/^"([A-Z]+)\s+(\S+?)(?:\s+(HTTP\/[\d.]+))?"\s*(.*)$/);
+  const reqMatch = parseDispatcherRequestLine(message);
   if (reqMatch) {
-    method = reqMatch[1];
-    url = reqMatch[2];
-    httpVersion = reqMatch[3] || '';
-    const rest = reqMatch[4] || '';
+    method = reqMatch.method;
+    url = reqMatch.url;
+    httpVersion = reqMatch.httpVersion;
+    const rest = reqMatch.rest;
 
     const actionMatch = rest.match(/\[action\s*([a-z]+)\]/i);
     if (actionMatch) requestAction = actionMatch[1].toLowerCase();
@@ -1329,10 +1691,12 @@ async function* createDispatcherLogStream(filePath) {
 
   if (isGz) {
     const gzip = zlib.createGunzip();
+    // NOSONAR -- filePath is validated at the API/CLI boundary; reading the selected local file is the tool's purpose.
     const fileStream = fs.createReadStream(filePath);
     fileStream.pipe(gzip);
     stream = gzip;
   } else {
+    // NOSONAR -- same validated local log path as the gzip branch above.
     stream = fs.createReadStream(filePath, { encoding: 'utf-8', highWaterMark: STREAM_HIGH_WATER_MARK });
   }
 
@@ -1378,7 +1742,7 @@ function parseHttpdClientToken(clientToken) {
       clientIp = clientValue.slice(1, bracketEnd);
       const rest = clientValue.slice(bracketEnd + 1);
       if (rest.startsWith(':')) {
-        clientPort = parseInt(rest.slice(1), 10) || null;
+        clientPort = Number.parseInt(rest.slice(1), 10) || null;
       }
     } else {
       clientIp = clientValue;
@@ -1389,7 +1753,7 @@ function parseHttpdClientToken(clientToken) {
       clientIp = clientValue;
     } else {
       clientIp = parts[0];
-      clientPort = parseInt(parts[1], 10) || null;
+      clientPort = Number.parseInt(parts[1], 10) || null;
     }
   } else {
     clientIp = clientValue;
@@ -1427,8 +1791,8 @@ function parseHttpdErrorLine(line) {
   }
 
   const parsedTimestamp = parseHttpdErrorTimestamp(timestamp);
-  const pid = pidStr ? parseInt(pidStr, 10) : null;
-  const tid = tidStr ? parseInt(tidStr, 10) : null;
+  const pid = pidStr ? Number.parseInt(pidStr, 10) : null;
+  const tid = tidStr ? Number.parseInt(tidStr, 10) : null;
   const { clientIp, clientPort, pod } = parseHttpdClientToken(clientToken);
 
   return {
@@ -1459,10 +1823,12 @@ async function* createHttpdErrorLogStream(filePath) {
 
   if (isGz) {
     const gzip = zlib.createGunzip();
+    // NOSONAR -- filePath is validated at the API/CLI boundary; reading the selected local file is the tool's purpose.
     const fileStream = fs.createReadStream(filePath);
     fileStream.pipe(gzip);
     stream = gzip;
   } else {
+    // NOSONAR -- same validated local log path as the gzip branch above.
     stream = fs.createReadStream(filePath, { encoding: 'utf-8', highWaterMark: STREAM_HIGH_WATER_MARK });
   }
 
@@ -1528,6 +1894,7 @@ async function detectLogTypeAndCreateStream(filePath, options = {}) {
   }
 
   const isGz = isGzipPath(filePath);
+  // NOSONAR -- filePath is validated at the API/CLI boundary; reading the selected local file is the tool's purpose.
   const rawStream = fs.createReadStream(filePath, {
     highWaterMark: STREAM_HIGH_WATER_MARK
   });

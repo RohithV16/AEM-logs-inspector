@@ -6,6 +6,7 @@ const { getCached, setCached } = require('../utils/analysisCache');
 const { STREAM_THRESHOLD } = require('../utils/constants');
 const { hasExplicitTimezone, parseTimestampAsUtc } = require('../utils/dates');
 const { isSafeRegex } = require('../utils/regex');
+const { compareStrings } = require('../utils/sort');
 
 /* === Core Analysis === */
 
@@ -19,6 +20,7 @@ function shouldUseWorkerForAnalysis(filePath, options = {}) {
   if (options.disableWorker) return false;
   if (!filePath) return false;
   try {
+    // NOSONAR -- filePath is validated at the API/CLI boundary before analysis.
     return fs.statSync(filePath).size > STREAM_THRESHOLD;
   } catch {
     return false;
@@ -89,11 +91,11 @@ function getHourBucket(entry) {
 
   // Unknown timestamp shape: fall back to the parsed instant (local fields keep
   // the old behaviour for anything neither dialect covers).
-  const d = entry && entry.parsedTimestamp instanceof Date && !isNaN(entry.parsedTimestamp.getTime())
+  const d = entry && entry.parsedTimestamp instanceof Date && !Number.isNaN(entry.parsedTimestamp.getTime())
     ? entry.parsedTimestamp
     : (entry && entry.timestamp ? parseDispatcherTimestamp(entry.timestamp) : null);
 
-  if (!d || isNaN(d.getTime())) return null;
+  if (!d || Number.isNaN(d.getTime())) return null;
 
   const yyyy = d.getFullYear();
   const mm = String(d.getMonth() + 1).padStart(2, '0');
@@ -118,6 +120,7 @@ async function analyzeDispatcherLogFromStream(stream, filePath, onProgress) {
   let fileSize = 0;
   if (filePath) {
     try {
+      // NOSONAR -- filePath is validated at the API/CLI boundary before analysis.
       fileSize = fs.statSync(filePath).size;
     } catch {
       fileSize = 0;
@@ -184,7 +187,7 @@ async function analyzeDispatcherLogFromStream(stream, filePath, onProgress) {
         cacheStatuses[rawCache] = (cacheStatuses[rawCache] || 0) + 1;
       }
 
-      if (typeof entry.responseTime === 'number' && !isNaN(entry.responseTime)) {
+      if (typeof entry.responseTime === 'number' && !Number.isNaN(entry.responseTime)) {
         totalResponseTime += entry.responseTime;
         responseTimeCount++;
         if (entry.responseTime > 500) slowRequests++;
@@ -212,7 +215,7 @@ async function analyzeDispatcherLogFromStream(stream, filePath, onProgress) {
         urlStats[urlKey] = { count: 0, totalTime: 0, timeCount: 0 };
       }
       urlStats[urlKey].count++;
-      if (typeof entry.responseTime === 'number' && !isNaN(entry.responseTime)) {
+      if (typeof entry.responseTime === 'number' && !Number.isNaN(entry.responseTime)) {
         urlStats[urlKey].totalTime += entry.responseTime;
         urlStats[urlKey].timeCount++;
       }
@@ -314,10 +317,10 @@ async function analyzeDispatcherLogFromStream(stream, filePath, onProgress) {
     slowestRequests: topSlowestRequests,
     timeline,
     filterOptions: {
-      farms: Object.keys(farms).sort(),
-      levels: Object.keys(levels).sort(),
-      filterActions: Object.keys(filterActions).sort(),
-      cacheStatuses: Object.keys(cacheStatuses).sort()
+      farms: Object.keys(farms).sort(compareStrings),
+      levels: Object.keys(levels).sort(compareStrings),
+      filterActions: Object.keys(filterActions).sort(compareStrings),
+      cacheStatuses: Object.keys(cacheStatuses).sort(compareStrings)
     },
     results
   };
@@ -360,7 +363,7 @@ const MONTH_NAMES_MAP = {
 function parseToUtcDate(val) {
   if (!val) return null;
   if (val instanceof Date) {
-    if (isNaN(val.getTime())) return null;
+    if (Number.isNaN(val.getTime())) return null;
     return new Date(Date.UTC(
       val.getFullYear(),
       val.getMonth(),
@@ -428,7 +431,8 @@ function buildDispatcherFilter(filters = {}) {
     cacheStatus,
     search,
     from,
-    to
+    to,
+    renderer
   } = filters;
 
   const targetLevel = (level || severity) ? String(level || severity).toUpperCase() : null;
@@ -440,6 +444,7 @@ function buildDispatcherFilter(filters = {}) {
     const safeCheck = isSafeRegex(search);
     if (!safeCheck.error) {
       try {
+        // NOSONAR -- search is checked by isSafeRegex just above; regex search is a documented feature.
         searchRegex = new RegExp(search, 'i');
       } catch {
         searchRegex = null;
@@ -464,6 +469,12 @@ function buildDispatcherFilter(filters = {}) {
     }
 
     if (farm && entry.farm !== farm) {
+      return false;
+    }
+
+    // renderer is published as a dispatcher chip and carried on every record;
+    // the filter had no branch for it, so selecting one returned every row.
+    if (renderer && String(entry.renderer || '') !== String(renderer)) {
       return false;
     }
 
@@ -492,7 +503,7 @@ function buildDispatcherFilter(filters = {}) {
          "wall clock == UTC" is the documented convention. */
       const rawStamp = entry.timestamp || '';
       const parsed = entry.parsedTimestamp;
-      const entryDate = parsed instanceof Date && !isNaN(parsed.getTime())
+      const entryDate = parsed instanceof Date && !Number.isNaN(parsed.getTime())
         ? (hasExplicitTimezone(rawStamp) ? parsed : parseToUtcDate(parsed))
         : parseToUtcDate(rawStamp);
 
@@ -519,8 +530,8 @@ function buildDispatcherFilter(filters = {}) {
  */
 async function countAndExtractDispatcherEntriesFromStream(stream, filters = {}, page = 1, perPage = 50) {
   const filter = typeof filters === 'function' ? filters : buildDispatcherFilter(filters);
-  const safePage = Math.max(1, parseInt(page, 10) || 1);
-  const safePerPage = Math.max(1, parseInt(perPage, 10) || 50);
+  const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
+  const safePerPage = Math.max(1, Number.parseInt(perPage, 10) || 50);
   const entries = [];
   let skipped = (safePage - 1) * safePerPage;
   let total = 0;

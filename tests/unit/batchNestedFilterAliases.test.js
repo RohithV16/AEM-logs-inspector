@@ -35,6 +35,16 @@ describe('batch routes honour filter aliases nested under `filters`', () => {
     expect(result.summary.totalEvents).toBe(1);
   });
 
+  test("an invalid alias is ignored when the valid canonical filter is supplied", () => {
+    const filters = buildBatchFiltersFromBody({ filters: { status: 200, httpStatus: 'invalid' } });
+    expect(filters.status).toBe(200);
+    expect(filters.httpStatus).toBe(200);
+  });
+
+  test('an invalid filter still fails when no valid canonical value exists', () => {
+    expect(() => buildBatchFiltersFromBody({ filters: { httpStatus: 'invalid' } })).toThrow('Invalid status code');
+  });
+
   test('filters.clientCountry is the alias of filters.country', async () => {
     const canonical = await analyzeLogBatchFilters(input, buildBatchFiltersFromBody({ filters: { country: 'GB' } }));
     expect(canonical.summary.totalEvents).toBe(1);

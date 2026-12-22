@@ -10,8 +10,8 @@ const {
   downloadLogs,
   describeDownloadedFiles,
   getCloudManagerCacheRoot,
-  getCloudManagerCacheView,
-  validateOutputDirectory
+  getCloudManagerCacheRootDisplay,
+  getCloudManagerCacheView
 } = require('../services/cloudManagerService');
 const { sanitizeErrorMessage } = require('../utils/files');
 
@@ -100,13 +100,7 @@ function createCloudManagerRouter() {
 
   router.get('/cloudmanager/auth-check', async (_req, res) => {
     try {
-      const { execFile } = require('child_process');
-      await new Promise((resolve, reject) => {
-        execFile('aio', ['cloudmanager:list-programs', '--json'], { maxBuffer: 1024 * 1024 }, (error) => {
-          if (error) reject(error);
-          else resolve();
-        });
-      });
+      await fetchProgramsFromCloudManager();
       res.json({ success: true, authenticated: true });
     } catch (error) {
       const message = String(error.message || '');
@@ -122,18 +116,13 @@ function createCloudManagerRouter() {
     }
   });
 
-  router.post('/cloudmanager/validate-output-directory', async (_req, res) => {
-    try {
-      const cacheRoot = getCloudManagerCacheRoot();
-      res.json({ success: true, resolved: validateOutputDirectory(cacheRoot), cacheRoot });
-    } catch (error) {
-      res.json({ success: false, error: sanitizeErrorMessage(error.message) });
-    }
-  });
-
   router.get('/cloudmanager/cache-root', async (_req, res) => {
     try {
-      res.json({ success: true, cacheRoot: getCloudManagerCacheRoot() });
+      res.json({
+        success: true,
+        cacheRoot: getCloudManagerCacheRoot(),
+        cacheRootDisplay: getCloudManagerCacheRootDisplay()
+      });
     } catch (error) {
       res.json({ success: false, error: sanitizeErrorMessage(error.message) });
     }
@@ -195,7 +184,13 @@ function createCloudManagerRouter() {
   router.get('/cloudmanager/programs', async (_req, res) => {
     try {
       const programs = await fetchProgramsFromCloudManager();
-      res.json({ success: true, programs, loadedAt: new Date().toISOString(), cacheRoot: getCloudManagerCacheRoot() });
+      res.json({
+        success: true,
+        programs,
+        loadedAt: new Date().toISOString(),
+        cacheRoot: getCloudManagerCacheRoot(),
+        cacheRootDisplay: getCloudManagerCacheRootDisplay()
+      });
     } catch (error) {
       res.json({ success: false, error: sanitizeErrorMessage(error.message) });
     }

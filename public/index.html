@@ -56,11 +56,11 @@
             <div class="date-range-group">
               <label class="date-field">
                 <span>From</span>
-                <input type="text" id="startDate" class="filter-input date-input" placeholder="YYYY-MM-DD HH:mm" inputmode="numeric" autocomplete="off" title="24-hour format: YYYY-MM-DD HH:mm">
+                <input aria-label="From (date and time)" type="text" id="startDate" class="filter-input date-input" placeholder="YYYY-MM-DD HH:mm" inputmode="numeric" autocomplete="off" title="24-hour format: YYYY-MM-DD HH:mm">
               </label>
               <label class="date-field">
                 <span>To</span>
-                <input type="text" id="endDate" class="filter-input date-input" placeholder="YYYY-MM-DD HH:mm" inputmode="numeric" autocomplete="off" title="24-hour format: YYYY-MM-DD HH:mm">
+                <input aria-label="To (date and time)" type="text" id="endDate" class="filter-input date-input" placeholder="YYYY-MM-DD HH:mm" inputmode="numeric" autocomplete="off" title="24-hour format: YYYY-MM-DD HH:mm">
               </label>
             </div>
           </section>
@@ -73,7 +73,7 @@
             </div>
             <div class="filter-control-row">
               <div class="searchable-dropdown" id="packageDropdown">
-                <input type="text" id="packageFilter" class="filter-input dropdown-search" placeholder="Search Java package...">
+                <input aria-label="Java package search (java package)" type="text" id="packageFilter" class="filter-input dropdown-search" placeholder="Search Java package...">
                 <div id="packageResults" class="token-picker-results"></div>
               </div>
             </div>
@@ -85,7 +85,7 @@
             </div>
             <div class="filter-control-row">
               <div class="searchable-dropdown" id="loggerDropdown">
-                <input type="text" id="loggerFilter" class="filter-input dropdown-search" placeholder="Search logger...">
+                <input aria-label="Logger search (logger)" type="text" id="loggerFilter" class="filter-input dropdown-search" placeholder="Search logger...">
                 <div id="loggerResults" class="token-picker-results"></div>
               </div>
             </div>
@@ -97,8 +97,8 @@
             </div>
             <div class="filter-control-row">
               <div class="searchable-dropdown" id="threadDropdown">
-                <input type="text" id="threadFilter" class="filter-input dropdown-search" placeholder="Search pods...">
-                <select id="threadSelect" class="dropdown-select" size="6">
+                <input aria-label="Pods search (aemaacs pods)" type="text" id="threadFilter" class="filter-input dropdown-search" placeholder="Search pods...">
+                <select aria-label="AEMaaCs Pods filter" id="threadSelect" class="dropdown-select" size="6">
                   <option value="">All Pods</option>
                 </select>
               </div>
@@ -109,8 +109,8 @@
             </div>
             <div class="filter-control-row">
               <div class="searchable-dropdown" id="exceptionDropdown">
-                <input type="text" id="exceptionFilter" class="filter-input dropdown-search" placeholder="Search exception type...">
-                <select id="exceptionSelect" class="dropdown-select" size="6">
+                <input aria-label="Exception type search (exception)" type="text" id="exceptionFilter" class="filter-input dropdown-search" placeholder="Search exception type...">
+                <select aria-label="Exception filter" id="exceptionSelect" class="dropdown-select" size="6">
                   <option value="">All Exceptions</option>
                 </select>
               </div>
@@ -118,7 +118,7 @@
             <div class="filter-section-header">
               <p class="filter-section-label">Category</p>
             </div>
-            <select id="categoryFilter" class="filter-select" title="Filter by auto-detected error category">
+            <select aria-label="Category filter" id="categoryFilter" class="filter-select" title="Filter by auto-detected error category">
               <option value="">All Categories</option>
             </select>
           </section>
@@ -130,7 +130,7 @@
             </div>
             <div class="filter-control-row">
               <div class="searchable-dropdown" id="methodDropdown">
-                <select id="methodFilter" class="filter-select">
+                <select aria-label="HTTP Method filter" id="methodFilter" class="filter-select">
                   <option value="">All Methods</option>
                 </select>
               </div>
@@ -140,7 +140,7 @@
             </div>
             <div class="filter-control-row">
               <div class="searchable-dropdown" id="statusDropdown">
-                <select id="statusFilter" class="filter-select">
+                <select aria-label="HTTP Status filter" id="statusFilter" class="filter-select">
                   <option value="">All Status Codes</option>
                 </select>
               </div>
@@ -150,8 +150,8 @@
             </div>
             <div class="filter-control-row">
               <div class="filter-input-group">
-                <input type="number" id="minResponseTime" class="filter-input" placeholder="Min ms" min="0">
-                <input type="number" id="maxResponseTime" class="filter-input" placeholder="Max ms" min="0">
+                <input aria-label="Response Time minimum (ms)" type="number" id="minResponseTime" class="filter-input" placeholder="Min ms" min="0">
+                <input aria-label="Response Time maximum (ms)" type="number" id="maxResponseTime" class="filter-input" placeholder="Max ms" min="0">
               </div>
             </div>
             <div class="filter-section-header">
@@ -159,7 +159,7 @@
             </div>
             <div class="filter-control-row">
               <div class="searchable-dropdown" id="podDropdown">
-                <select id="podFilter" class="filter-select">
+                <select aria-label="Pod filter" id="podFilter" class="filter-select">
                   <option value="">All Pods</option>
                 </select>
               </div>
@@ -173,7 +173,7 @@
             </div>
             <div class="filter-control-row">
               <div class="searchable-dropdown" id="accessMethodDropdown">
-                <select id="accessMethodFilter" class="filter-select">
+                <select aria-label="HTTP Method filter" id="accessMethodFilter" class="filter-select">
                   <option value="">All Methods</option>
                 </select>
               </div>
@@ -183,7 +183,7 @@
             </div>
             <div class="filter-control-row">
               <div class="searchable-dropdown" id="accessStatusDropdown">
-                <select id="accessStatusFilter" class="filter-select">
+                <select aria-label="HTTP Status filter" id="accessStatusFilter" class="filter-select">
                   <option value="">All Status Codes</option>
                 </select>
               </div>
@@ -193,7 +193,7 @@
             </div>
             <div class="filter-control-row">
               <div class="searchable-dropdown" id="accessClientIpDropdown">
-                <select id="accessClientIpFilter" class="filter-select">
+                <select aria-label="Client IP filter" id="accessClientIpFilter" class="filter-select">
                   <option value="">All Clients</option>
                 </select>
               </div>
@@ -203,8 +203,8 @@
             </div>
             <div class="filter-control-row">
               <div class="filter-input-group">
-                <input type="number" id="accessMinResponseTime" class="filter-input" placeholder="Min ms" min="0">
-                <input type="number" id="accessMaxResponseTime" class="filter-input" placeholder="Max ms" min="0">
+                <input aria-label="Response Time minimum (ms)" type="number" id="accessMinResponseTime" class="filter-input" placeholder="Min ms" min="0">
+                <input aria-label="Response Time maximum (ms)" type="number" id="accessMaxResponseTime" class="filter-input" placeholder="Max ms" min="0">
               </div>
             </div>
           </section>
@@ -215,7 +215,7 @@
               <p class="filter-section-label">HTTP Method</p>
             </div>
             <div class="filter-control-row">
-              <select id="cdnMethodFilter" class="filter-select">
+              <select aria-label="HTTP Method filter" id="cdnMethodFilter" class="filter-select">
                 <option value="">All Methods</option>
               </select>
             </div>
@@ -223,7 +223,7 @@
               <p class="filter-section-label">HTTP Status</p>
             </div>
             <div class="filter-control-row">
-              <select id="cdnStatusFilter" class="filter-select">
+              <select aria-label="HTTP Status filter" id="cdnStatusFilter" class="filter-select">
                 <option value="">All Status Codes</option>
               </select>
             </div>
@@ -231,7 +231,7 @@
               <p class="filter-section-label">Cache Status</p>
             </div>
             <div class="filter-control-row">
-              <select id="cacheStatusFilter" class="filter-select">
+              <select aria-label="Cache Status filter" id="cacheStatusFilter" class="filter-select">
                 <option value="">All Cache Status</option>
               </select>
             </div>
@@ -239,7 +239,7 @@
               <p class="filter-section-label">Country</p>
             </div>
             <div class="filter-control-row">
-              <select id="countryFilter" class="filter-select">
+              <select aria-label="Country filter" id="countryFilter" class="filter-select">
                 <option value="">All Countries</option>
               </select>
             </div>
@@ -247,7 +247,7 @@
               <p class="filter-section-label">POP</p>
             </div>
             <div class="filter-control-row">
-              <select id="popFilter" class="filter-select">
+              <select aria-label="POP filter" id="popFilter" class="filter-select">
                 <option value="">All POPs</option>
               </select>
             </div>
@@ -256,15 +256,15 @@
             </div>
             <div class="filter-control-row">
               <div class="filter-input-group">
-                <input type="number" id="minTtfb" class="filter-input" placeholder="Min" min="0">
-                <input type="number" id="maxTtfb" class="filter-input" placeholder="Max" min="0">
+                <input aria-label="TTFB (ms) minimum" type="number" id="minTtfb" class="filter-input" placeholder="Min" min="0">
+                <input aria-label="TTFB (ms) maximum" type="number" id="maxTtfb" class="filter-input" placeholder="Max" min="0">
               </div>
             </div>
             <div class="filter-section-header">
               <p class="filter-section-label">Host</p>
             </div>
             <div class="filter-control-row">
-              <select id="hostFilter" class="filter-select">
+              <select aria-label="Host filter" id="hostFilter" class="filter-select">
                 <option value="">All Hosts</option>
               </select>
             </div>
@@ -276,7 +276,7 @@
               <p class="filter-section-label">Dispatcher Action</p>
             </div>
             <div class="filter-control-row">
-              <select id="dispatcherActionFilter" class="filter-select">
+              <select aria-label="Dispatcher Action filter" id="dispatcherActionFilter" class="filter-select">
                 <option value="">All Actions</option>
                 <option value="ALLOW">ALLOW</option>
                 <option value="BLOCK">BLOCK</option>
@@ -286,7 +286,7 @@
               <p class="filter-section-label">Farm</p>
             </div>
             <div class="filter-control-row">
-              <select id="dispatcherFarmFilter" class="filter-select">
+              <select aria-label="Farm filter" id="dispatcherFarmFilter" class="filter-select">
                 <option value="">All Farms</option>
               </select>
             </div>
@@ -294,7 +294,7 @@
               <p class="filter-section-label">Cache Status</p>
             </div>
             <div class="filter-control-row">
-              <select id="dispatcherCacheFilter" class="filter-select">
+              <select aria-label="Cache Status filter" id="dispatcherCacheFilter" class="filter-select">
                 <option value="">All Cache Statuses</option>
               </select>
             </div>
@@ -306,7 +306,7 @@
               <p class="filter-section-label">Apache Module</p>
             </div>
             <div class="filter-control-row">
-              <select id="httpdModuleFilter" class="filter-select">
+              <select aria-label="Apache Module filter" id="httpdModuleFilter" class="filter-select">
                 <option value="">All Modules</option>
               </select>
             </div>
@@ -314,7 +314,7 @@
               <p class="filter-section-label">Error Code</p>
             </div>
             <div class="filter-control-row">
-              <select id="httpdErrorCodeFilter" class="filter-select">
+              <select aria-label="Error Code filter" id="httpdErrorCodeFilter" class="filter-select">
                 <option value="">All Error Codes</option>
               </select>
             </div>
@@ -334,7 +334,7 @@
               </div>
               <div class="filter-control-row">
                 <div class="searchable-dropdown" id="mixedPackageDropdown">
-                  <input type="text" id="mixedPackageFilter" class="filter-input dropdown-search" placeholder="Search Java package...">
+                  <input aria-label="Java package search (java package)" type="text" id="mixedPackageFilter" class="filter-input dropdown-search" placeholder="Search Java package...">
                   <div id="mixedPackageResults" class="token-picker-results"></div>
                 </div>
               </div>
@@ -345,7 +345,7 @@
               </div>
               <div class="filter-control-row">
                 <div class="searchable-dropdown" id="mixedLoggerDropdown">
-                  <input type="text" id="mixedLoggerFilter" class="filter-input dropdown-search" placeholder="Search logger...">
+                  <input aria-label="Logger search (logger)" type="text" id="mixedLoggerFilter" class="filter-input dropdown-search" placeholder="Search logger...">
                   <div id="mixedLoggerResults" class="token-picker-results"></div>
                 </div>
               </div>
@@ -356,8 +356,8 @@
               </div>
               <div class="filter-control-row">
                 <div class="searchable-dropdown" id="mixedThreadDropdown">
-                  <input type="text" id="mixedThreadFilter" class="filter-input dropdown-search" placeholder="Search pods...">
-                  <select id="mixedThreadSelect" class="dropdown-select" size="6">
+                  <input aria-label="Pods search (aemaacs pods)" type="text" id="mixedThreadFilter" class="filter-input dropdown-search" placeholder="Search pods...">
+                  <select aria-label="AEMaaCs Pods filter" id="mixedThreadSelect" class="dropdown-select" size="6">
                     <option value="">All Pods</option>
                   </select>
                 </div>
@@ -368,8 +368,8 @@
               </div>
               <div class="filter-control-row">
                 <div class="searchable-dropdown" id="mixedExceptionDropdown">
-                  <input type="text" id="mixedExceptionFilter" class="filter-input dropdown-search" placeholder="Search exception type...">
-                  <select id="mixedExceptionSelect" class="dropdown-select" size="6">
+                  <input aria-label="Exception type search (exception)" type="text" id="mixedExceptionFilter" class="filter-input dropdown-search" placeholder="Search exception type...">
+                  <select aria-label="Exception filter" id="mixedExceptionSelect" class="dropdown-select" size="6">
                     <option value="">All Exceptions</option>
                   </select>
                 </div>
@@ -377,7 +377,7 @@
               <div class="filter-section-header">
                 <p class="filter-section-label">Category</p>
               </div>
-              <select id="mixedCategoryFilter" class="filter-select" title="Filter by auto-detected error category">
+              <select aria-label="Category filter" id="mixedCategoryFilter" class="filter-select" title="Filter by auto-detected error category">
                 <option value="">All Categories</option>
               </select>
             </div>
@@ -386,7 +386,7 @@
                 <p class="filter-section-label">HTTP Method</p>
               </div>
               <div class="filter-control-row">
-                <select id="mixedMethodFilter" class="filter-select">
+                <select aria-label="HTTP Method filter" id="mixedMethodFilter" class="filter-select">
                   <option value="">All Methods</option>
                 </select>
               </div>
@@ -394,7 +394,7 @@
                 <p class="filter-section-label">HTTP Status</p>
               </div>
               <div class="filter-control-row">
-                <select id="mixedStatusFilter" class="filter-select">
+                <select aria-label="HTTP Status filter" id="mixedStatusFilter" class="filter-select">
                   <option value="">All Status Codes</option>
                 </select>
               </div>
@@ -403,15 +403,15 @@
               </div>
               <div class="filter-control-row">
                 <div class="filter-input-group">
-                  <input type="number" id="mixedMinResponseTime" class="filter-input" placeholder="Min ms" min="0">
-                  <input type="number" id="mixedMaxResponseTime" class="filter-input" placeholder="Max ms" min="0">
+                  <input aria-label="Response Time minimum (ms)" type="number" id="mixedMinResponseTime" class="filter-input" placeholder="Min ms" min="0">
+                  <input aria-label="Response Time maximum (ms)" type="number" id="mixedMaxResponseTime" class="filter-input" placeholder="Max ms" min="0">
                 </div>
               </div>
               <div class="filter-section-header">
                 <p class="filter-section-label">Pod</p>
               </div>
               <div class="filter-control-row">
-                <select id="mixedPodFilter" class="filter-select">
+                <select aria-label="Pod filter" id="mixedPodFilter" class="filter-select">
                   <option value="">All Pods</option>
                 </select>
               </div>
@@ -421,7 +421,7 @@
                 <p class="filter-section-label">HTTP Method</p>
               </div>
               <div class="filter-control-row">
-                <select id="mixedCdnMethodFilter" class="filter-select">
+                <select aria-label="HTTP Method filter" id="mixedCdnMethodFilter" class="filter-select">
                   <option value="">All Methods</option>
                 </select>
               </div>
@@ -429,7 +429,7 @@
                 <p class="filter-section-label">HTTP Status</p>
               </div>
               <div class="filter-control-row">
-                <select id="mixedCdnStatusFilter" class="filter-select">
+                <select aria-label="HTTP Status filter" id="mixedCdnStatusFilter" class="filter-select">
                   <option value="">All Status Codes</option>
                 </select>
               </div>
@@ -437,7 +437,7 @@
                 <p class="filter-section-label">Cache Status</p>
               </div>
               <div class="filter-control-row">
-                <select id="mixedCacheStatusFilter" class="filter-select">
+                <select aria-label="Cache Status filter" id="mixedCacheStatusFilter" class="filter-select">
                   <option value="">All Cache Status</option>
                 </select>
               </div>
@@ -445,7 +445,7 @@
                 <p class="filter-section-label">Country</p>
               </div>
               <div class="filter-control-row">
-                <select id="mixedCountryFilter" class="filter-select">
+                <select aria-label="Country filter" id="mixedCountryFilter" class="filter-select">
                   <option value="">All Countries</option>
                 </select>
               </div>
@@ -453,7 +453,7 @@
                 <p class="filter-section-label">POP</p>
               </div>
               <div class="filter-control-row">
-                <select id="mixedPopFilter" class="filter-select">
+                <select aria-label="POP filter" id="mixedPopFilter" class="filter-select">
                   <option value="">All POPs</option>
                 </select>
               </div>
@@ -462,15 +462,15 @@
               </div>
               <div class="filter-control-row">
                 <div class="filter-input-group">
-                  <input type="number" id="mixedMinTtfb" class="filter-input" placeholder="Min" min="0">
-                  <input type="number" id="mixedMaxTtfb" class="filter-input" placeholder="Max" min="0">
+                  <input aria-label="TTFB (ms) minimum" type="number" id="mixedMinTtfb" class="filter-input" placeholder="Min" min="0">
+                  <input aria-label="TTFB (ms) maximum" type="number" id="mixedMaxTtfb" class="filter-input" placeholder="Max" min="0">
                 </div>
               </div>
               <div class="filter-section-header">
                 <p class="filter-section-label">Host</p>
               </div>
               <div class="filter-control-row">
-                <select id="mixedHostFilter" class="filter-select">
+                <select aria-label="Host filter" id="mixedHostFilter" class="filter-select">
                   <option value="">All Hosts</option>
                 </select>
               </div>
@@ -484,7 +484,7 @@
               <button id="clearFiltersBtn" class="btn-clear">Clear</button>
             </div>
             <button id="savePresetBtn" class="btn-preset">Save preset</button>
-            <select id="presetSelect" class="filter-select">
+            <select aria-label="Host filter" id="presetSelect" class="filter-select">
               <option value="">Load Preset...</option>
             </select>
           </section>
@@ -544,7 +544,7 @@
 
         <div id="localSourcePanel" class="source-panel">
           <div class="upload-row">
-            <input type="text" id="filePath" class="upload-input compact" placeholder="/path/to/error.log">
+            <input aria-label="Analyze source /path/to/error.log" type="text" id="filePath" class="upload-input compact" placeholder="/path/to/error.log">
             <button id="analyzeBtn" class="upload-btn">Analyze</button>
             <span id="progressText" class="hidden"></span>
           </div>
@@ -560,10 +560,10 @@
                 <h3>Browse downloaded logs</h3>
               </div>
               <div class="local-downloads-environment-selects">
-                <select id="popoverCmProgramSelect" class="popover-filter-select">
+                <select aria-label="Cloud Manager Downloads filter" id="popoverCmProgramSelect" class="popover-filter-select">
                   <option value="">Program</option>
                 </select>
-                <select id="popoverCmEnvironmentSelect" class="popover-filter-select" disabled>
+                <select aria-label="Cloud Manager Downloads filter" id="popoverCmEnvironmentSelect" class="popover-filter-select" disabled>
                   <option value="">Environment</option>
                 </select>
               </div>
@@ -594,14 +594,14 @@
             <div class="cloudmanager-grid">
               <label class="cloudmanager-field">
                 <span>Program</span>
-                <select id="cmProgramSelect" class="filter-select">
+                <select aria-label="Cloud Manager Downloads Program" id="cmProgramSelect" class="filter-select">
                   <option value="">Select program</option>
                 </select>
                 <small id="cmProgramHint" class="cloudmanager-hint">Programs load live from aio.</small>
               </label>
               <label class="cloudmanager-field">
                 <span>Environment</span>
-                <select id="cmEnvironmentSelect" class="filter-select" disabled>
+                <select aria-label="Cloud Manager Downloads Environment" id="cmEnvironmentSelect" class="filter-select" disabled>
                   <option value="">Select environment</option>
                 </select>
                 <small id="cmEnvironmentHint" class="cloudmanager-hint">Choose a program to load environments.</small>
@@ -623,12 +623,12 @@
                 <div class="cloudmanager-grid">
                   <label class="cloudmanager-field">
                     <span>Days</span>
-                    <input type="number" id="cmDaysInput" class="upload-input compact" min="1" step="1" value="1">
+                    <input aria-label="Cloud Manager Downloads Days" type="number" id="cmDaysInput" class="upload-input compact" min="1" step="1" value="1">
                     <small id="cmEstimatedDateRange" class="cloudmanager-hint">Estimated range: last 1 day</small>
                   </label>
                   <label class="cloudmanager-field cloudmanager-field-wide">
                     <span>Download folder</span>
-                    <input type="text" id="cmOutputDirectory" class="upload-input compact" placeholder="~/.aem-logs" readonly>
+                    <input aria-label="Cloud Manager Downloads Download folder" type="text" id="cmOutputDirectory" class="upload-input compact" placeholder="~/.aem-logs" readonly>
                     <small id="cmOutputDirectoryHint" class="cloudmanager-hint">Cloud Manager downloads are stored automatically for browsing and analysis.</small>
                   </label>
                 </div>
@@ -665,8 +665,8 @@
               </div>
             </div>
             <div class="cloudmanager-history-filters">
-              <input type="text" id="cmHistorySearchInput" class="filter-input" placeholder="Search program, environment, log, or file">
-              <select id="cmHistoryEnvironmentFilter" class="filter-select">
+              <input aria-label="Cloud Manager History Search program, environment, log, or file" type="text" id="cmHistorySearchInput" class="filter-input" placeholder="Search program, environment, log, or file">
+              <select aria-label="Cloud Manager History filter" id="cmHistoryEnvironmentFilter" class="filter-select">
                 <option value="">All environments</option>
               </select>
             </div>
@@ -753,7 +753,7 @@
           </div>
 
           <div id="rawSearchRow" class="raw-search-row">
-            <input type="text" id="rawSearchInput" class="filter-input" placeholder="Search events (supports regex)..." style="flex:1;">
+            <input aria-label="Events (supports regex) search (investigation workspace)" type="text" id="rawSearchInput" class="filter-input" placeholder="Search events (supports regex)..." style="flex:1;">
             <button id="rawSearchBtn" class="btn-apply">Search</button>
           </div>
 

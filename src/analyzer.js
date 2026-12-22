@@ -14,6 +14,7 @@ const dispatcherLogService = require('./services/dispatcherLogService');
 const httpdErrorLogService = require('./services/httpdErrorLogService');
 const { isSafeRegex } = require('./utils/regex');
 const { getHourBucket } = require('./services/correlationService');
+const { compareStrings } = require('./utils/sort');
 
 /**
  * Analyzes AEM error log file - shorthand for parse + group workflow
@@ -226,7 +227,7 @@ function buildErrorFilterStats(entries = []) {
     ...stats,
     hourlyHeatmap: {
       heatmap: stats.hourlyHeatmap.heatmap,
-      days: Array.from(stats.hourlyHeatmap.days).sort()
+      days: Array.from(stats.hourlyHeatmap.days).sort(compareStrings)
     }
   };
 }
@@ -306,28 +307,6 @@ function getLoggerDistribution(entries) {
  * @param {Function} onProgress - Optional callback for progress updates
  * @returns {Array} All parsed entries
  */
-async function analyzeLogFileStream(filePath, onProgress) {
-  const stream = createLogStream(filePath);
-  const fileSize = fs.statSync(filePath).size;
-  let totalLines = 0;
-  const results = [];
-
-  for await (const entry of stream) {
-    totalLines++;
-    results.push(entry);
-    // Report progress every 100k lines to balance overhead with responsiveness
-    if (onProgress && totalLines % 100000 === 0) {
-      onProgress({ fileSize, totalLines, percent: Math.round((totalLines / fileSize) * 100) });
-    }
-  }
-
-  if (onProgress) {
-    onProgress({ fileSize, totalLines, percent: 100 });
-  }
-
-  return results;
-}
-
 /**
  * Streaming version of getTimelineData for large files
  * @param {AsyncIterator} stream - Log entry stream
@@ -441,7 +420,7 @@ async function filterAndAnalyzeStream(stream, filters = {}) {
     ...stats,
     hourlyHeatmap: {
       heatmap: stats.hourlyHeatmap.heatmap,
-      days: Array.from(stats.hourlyHeatmap.days).sort()
+      days: Array.from(stats.hourlyHeatmap.days).sort(compareStrings)
     }
   };
 }
@@ -474,7 +453,7 @@ function getHourlyHeatmap(entries) {
     heatmap[hourNumber][date]++;
   }
   
-  return { heatmap, days: Array.from(days).sort() };
+  return { heatmap, days: Array.from(days).sort(compareStrings) };
 }
 
 /**
@@ -614,7 +593,6 @@ module.exports = {
   parseTimestamp,
   analyzeEntries,
   getSummaryFromEntries,
-  analyzeLogFileStream,
   getSummaryStream,
   getTimelineDataStream,
   getLoggerDistributionStream,

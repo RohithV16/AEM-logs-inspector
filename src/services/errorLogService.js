@@ -295,7 +295,8 @@ async function analyzeAllInOnePassFromStream(stream, filePath, onProgress) {
 }
 
 async function analyzeAllInOnePass(filePath, onProgress, options = {}) {
-  if (shouldUseWorkerForAnalysis(filePath, onProgress, options)) {
+  const useWorker = Boolean(shouldUseWorkerForAnalysis(filePath, onProgress, options));
+  if (useWorker) {
     return runAnalysisWorker('error', filePath, onProgress);
   }
 

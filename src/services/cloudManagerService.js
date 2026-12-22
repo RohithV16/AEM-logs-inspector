@@ -1,8 +1,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile, spawn } = require('child_process');
 const readline = require('readline');
+const crossSpawn = require('cross-spawn');
 const {
   detectLogSignature,
   detectLogTypeFromLine,
@@ -21,23 +21,105 @@ const DATE_TOKEN_PATTERN = /(\d{4}[-_]\d{2}[-_]\d{2}|\d{2}[-_]\d{2}[-_]\d{4})/;
 const CLOUD_MANAGER_CACHE_ROOT = path.join(os.homedir(), '.aem-logs');
 const CLOUD_MANAGER_CACHE_INDEX = 'index.json';
 
+/* Everything that reaches `aio` argv or a cache directory path is validated
+   against a strict allowlist. The values are Cloud Manager IDs, service/log
+   names and the IMS context name; none of them can legitimately contain
+   whitespace (except the display context name), path separators, shell
+   metacharacters or a leading dash that the CLI could interpret as an option.
+   `cross-spawn` already avoids a shell, so this is defence in depth against
+   argument injection (Sonar S6350). */
+const CLOUD_MANAGER_ARGUMENT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const CLOUD_MANAGER_CONTEXT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}$/;
+
+function assertSafeCloudManagerArgument(value, label) {
+  const text = String(value ?? '');
+  if (!CLOUD_MANAGER_ARGUMENT_PATTERN.test(text) || text.includes('..')) {
+    throw new Error(`Invalid Cloud Manager ${label}.`);
+  }
+  return text;
+}
+
+function assertSafeCloudManagerContextName(value) {
+  const text = String(value ?? '');
+  if (!CLOUD_MANAGER_CONTEXT_PATTERN.test(text) || text.includes('..')) {
+    throw new Error('Invalid Cloud Manager IMS context name.');
+  }
+  return text;
+}
+
+/* Rejections carry the CLI's own stdout/stderr, but a plain object is not an
+   Error: `catch (e) { e.message }` lost the text and stack analysis (Sonar
+   S6671). Wrap the same fields in an Error so both shapes keep working. */
+function createAioFailure(fields = {}) {
+  const detail = fields.stderr || fields.stdout || (fields.error && fields.error.message) || 'aio command failed';
+  const failure = new Error(String(detail));
+  failure.error = fields.error;
+  failure.stdout = fields.stdout || '';
+  failure.stderr = fields.stderr || '';
+  return failure;
+}
+
+const AIO_OUTPUT_LIMIT = 20 * 1024 * 1024;
+
+/* cross-spawn resolves npm-installed .cmd shims on Windows and shebang
+   executables on POSIX, without going through a shell (so arguments such as
+   user-supplied ids and paths cannot be interpreted as shell syntax). */
 function execAioRawCommand(args) {
   if (process.env.MOCK_AIO === 'true' && !process.env.JEST_WORKER_ID) {
     return mockAioExecution(args);
   }
 
   return new Promise((resolve, reject) => {
-    execFile(AIO_BINARY, args, { maxBuffer: 20 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error) {
-        reject({
-          error,
-          stdout: String(stdout || '').trim(),
-          stderr: String(stderr || '').trim()
-        });
+    const child = crossSpawn(AIO_BINARY, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let overflowed = false;
+
+    const finish = (failure, result) => {
+      if (settled) return;
+      settled = true;
+      if (failure) reject(failure);
+      else resolve(result);
+    };
+
+    const fail = (error) => {
+      finish(createAioFailure({
+        error,
+        stdout: String(stdout || '').trim(),
+        stderr: String(stderr || '').trim()
+      }));
+    };
+
+    child.stdout.on('data', (chunk) => {
+      if (overflowed) return;
+      stdout += chunk;
+      if (stdout.length > AIO_OUTPUT_LIMIT) {
+        overflowed = true;
+        child.kill();
+        fail(new Error('Cloud Manager command output exceeded 20MB.'));
+      }
+    });
+    child.stderr.on('data', (chunk) => {
+      if (overflowed) return;
+      stderr += chunk;
+      if (stderr.length > AIO_OUTPUT_LIMIT) {
+        overflowed = true;
+        child.kill();
+        fail(new Error('Cloud Manager command output exceeded 20MB.'));
+      }
+    });
+    child.once('error', fail);
+    child.once('close', (code, signal) => {
+      if (overflowed) return;
+      if (code !== 0) {
+        fail(new Error(`aio exited with ${code !== null ? `code ${code}` : `signal ${signal || 'unknown'}`}`));
         return;
       }
-
-      resolve({
+      finish(null, {
         stdout: String(stdout || '').trim(),
         stderr: String(stderr || '').trim()
       });
@@ -108,19 +190,19 @@ function mockAioExecution(args) {
         stderr: ''
       });
     } catch (err) {
-      return Promise.reject({
+      return Promise.reject(createAioFailure({
         error: err,
         stdout: '',
         stderr: `Failed to create mock log file: ${err.message}`
-      });
+      }));
     }
   }
 
-  return Promise.reject({
+  return Promise.reject(createAioFailure({
     error: { code: 'MOCK_UNSUPPORTED' },
     stdout: '',
     stderr: `Mocking for command "aio ${command}" is not implemented.`
-  });
+  }));
 }
 
 
@@ -312,11 +394,22 @@ function getCloudManagerCacheRoot() {
   return CLOUD_MANAGER_CACHE_ROOT;
 }
 
+/** Home-relative cache path for display, portable across POSIX and Windows. */
+function getCloudManagerCacheRootDisplay() {
+  const root = getCloudManagerCacheRoot();
+  const home = os.homedir();
+  if (root === home) return '~';
+  if (root.startsWith(`${home}${path.sep}`)) return `~${path.sep}${root.slice(home.length + path.sep.length)}`;
+  return root;
+}
+
 function getCloudManagerEnvironmentDirectory(programId, environmentId) {
+  const safeProgramId = assertSafeCloudManagerArgument(programId, 'program ID');
+  const safeEnvironmentId = assertSafeCloudManagerArgument(environmentId, 'environment ID');
   return path.join(
     getCloudManagerCacheRoot(),
-    sanitizeSegment(programId),
-    sanitizeSegment(environmentId)
+    safeProgramId,
+    safeEnvironmentId
   );
 }
 
@@ -553,6 +646,7 @@ async function getCloudManagerCacheView(programId, environmentId) {
 
   return {
     cacheRoot: getCloudManagerCacheRoot(),
+    cacheRootDisplay: getCloudManagerCacheRootDisplay(),
     environmentDirectory,
     tiers,
     summary: {
@@ -569,52 +663,70 @@ async function fetchProgramsFromCloudManager() {
 }
 
 async function fetchEnvironmentsFromCloudManager(programId) {
-  const { stdout, stderr } = await execAioCommand(['cloudmanager:program:list-environments', '--json', '-p', String(programId)]);
+  const safeProgramId = assertSafeCloudManagerArgument(programId, 'program ID');
+  const { stdout, stderr } = await execAioCommand(['cloudmanager:program:list-environments', '--json', '-p', safeProgramId]);
   return normalizeEnvironments(parseJsonOutput(stdout || stderr, 'environment'));
 }
 
 async function listAvailableLogOptions(programId, environmentId) {
+  const safeProgramId = assertSafeCloudManagerArgument(programId, 'program ID');
+  const safeEnvironmentId = assertSafeCloudManagerArgument(environmentId, 'environment ID');
   const { stdout, stderr } = await execAioCommand([
     'cloudmanager:environment:list-available-log-options',
-    String(environmentId),
+    safeEnvironmentId,
     '--json',
     '-p',
-    String(programId)
+    safeProgramId
   ]);
 
   return normalizeLogOptions(parseJsonOutput(stdout || stderr, 'log option'));
 }
 
 function buildDownloadCommand(options = {}) {
+  const environmentId = assertSafeCloudManagerArgument(options.environmentId, 'environment ID');
+  const service = assertSafeCloudManagerArgument(options.service, 'service');
+  const logName = assertSafeCloudManagerArgument(options.logName, 'log name');
+  const programId = assertSafeCloudManagerArgument(options.programId, 'program ID');
+  const days = Number(options.days || 1);
+  if (!Number.isInteger(days) || days <= 0) {
+    throw new Error('Days must be a positive integer.');
+  }
+  const outputDirectory = String(options.outputDirectory ?? '');
+  if (!outputDirectory || /[\r\n\0]/.test(outputDirectory) || outputDirectory.startsWith('-')) {
+    throw new Error('Invalid output directory.');
+  }
   return [
     'cloudmanager',
     'environment',
     'download-logs',
-    String(options.environmentId),
-    String(options.service),
-    String(options.logName),
-    String(options.days || 1),
+    environmentId,
+    service,
+    logName,
+    String(days),
     '--programId',
-    String(options.programId),
+    programId,
     '--outputDirectory',
-    String(options.outputDirectory)
+    outputDirectory
   ];
 }
 
 function buildTailCommand(options = {}) {
+  const environmentId = assertSafeCloudManagerArgument(options.environmentId, 'environment ID');
+  const service = assertSafeCloudManagerArgument(options.service, 'service');
+  const logName = assertSafeCloudManagerArgument(options.logName, 'log name');
   const args = [
     'cloudmanager:environment:tail-log',
-    String(options.environmentId),
-    String(options.service),
-    String(options.logName)
+    environmentId,
+    service,
+    logName
   ];
 
   if (options.programId) {
-    args.push('--programId', String(options.programId));
+    args.push('--programId', assertSafeCloudManagerArgument(options.programId, 'program ID'));
   }
 
   if (options.imsContextName) {
-    args.push('--imsContextName', String(options.imsContextName));
+    args.push('--imsContextName', assertSafeCloudManagerContextName(options.imsContextName));
   }
 
   return args;
@@ -629,7 +741,11 @@ function getTailSelectionLabel(selection = {}) {
 }
 
 async function downloadLogs(options) {
-  const environmentDirectory = getCloudManagerEnvironmentDirectory(options.programId, options.environmentId);
+  const programId = assertSafeCloudManagerArgument(options.programId, 'program ID');
+  const environmentId = assertSafeCloudManagerArgument(options.environmentId, 'environment ID');
+  const service = assertSafeCloudManagerArgument(options.service, 'service');
+  const logName = assertSafeCloudManagerArgument(options.logName, 'log name');
+  const environmentDirectory = getCloudManagerEnvironmentDirectory(programId, environmentId);
   fs.mkdirSync(environmentDirectory, { recursive: true });
   const days = Number(options.days || 1);
 
@@ -640,6 +756,10 @@ async function downloadLogs(options) {
   const runDirectory = createTempDownloadDirectory(environmentDirectory);
   const downloadCommand = buildDownloadCommand({
     ...options,
+    programId,
+    environmentId,
+    service,
+    logName,
     days,
     outputDirectory: runDirectory
   });
@@ -651,7 +771,7 @@ async function downloadLogs(options) {
       throw new Error('Cloud Manager did not produce any downloadable log files.');
     }
 
-    const cacheTier = normalizeCloudManagerTier(options.service);
+    const cacheTier = normalizeCloudManagerTier(service);
     const cachedFiles = downloadedFiles.map((filePath) => {
       const dateSegment = getFileDateSegment(filePath);
       const destinationPath = path.join(
@@ -663,7 +783,7 @@ async function downloadLogs(options) {
       return moveFileIntoCache(filePath, destinationPath);
     });
 
-    const previousEntries = readCacheIndex(options.programId, options.environmentId);
+    const previousEntries = readCacheIndex(programId, environmentId);
     const entryMap = new Map(previousEntries.map((entry) => [entry.filePath, entry]));
     cachedFiles.forEach((filePath) => {
       const fileName = path.basename(filePath);
@@ -674,17 +794,18 @@ async function downloadLogs(options) {
         fileName,
         extractedDate: existing.extractedDate || extractDateFromFileName(fileName),
         tier: cacheTier,
-        service: options.service,
-        logName: options.logName,
+        service,
+        logName,
         cached: true
       });
     });
-    writeCacheIndex(options.programId, options.environmentId, Array.from(entryMap.values()));
+    writeCacheIndex(programId, environmentId, Array.from(entryMap.values()));
 
     const analyzedFile = pickNewestFile(cachedFiles);
 
     return {
       cacheRoot: getCloudManagerCacheRoot(),
+      cacheRootDisplay: getCloudManagerCacheRootDisplay(),
       outputDirectory: environmentDirectory,
       environmentDirectory,
       downloadedFiles: cachedFiles,
@@ -804,7 +925,10 @@ function createCloudManagerTailSession(options = {}, handlers = {}) {
       }
 
       emitStatus('starting', 'Starting Cloud Manager live tail...');
-      child = spawn(AIO_BINARY, commandArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+      child = crossSpawn(AIO_BINARY, commandArgs, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true
+      });
 
       const stdoutRl = readline.createInterface({ input: child.stdout });
       stdoutRl.on('line', parseAndEmit);
@@ -1011,6 +1135,7 @@ module.exports = {
   describeDownloadedFiles,
   validateOutputDirectory,
   getCloudManagerCacheRoot,
+  getCloudManagerCacheRootDisplay,
   getCloudManagerEnvironmentDirectory,
   getCloudManagerCacheView
 };

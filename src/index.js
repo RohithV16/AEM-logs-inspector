@@ -34,6 +34,10 @@ function parseArgs(argv) {
     };
   }
 
+  if (firstArg === 'dashboard') {
+    return { mode: 'dashboard' };
+  }
+
   // `analyze` is a subcommand, so its argument is the file. With no argument
   // the word itself used to become the path, and the CLI answered a missing
   // argument with "Invalid file type ..." instead of the usage text. An empty
@@ -74,10 +78,11 @@ function parseFlags(argv) {
 
 function printUsage() {
   console.error('Usage:');
-  console.error('  npm start <path-to-log-file>');
-  console.error('  node src/index.js analyze <path-to-log-file>');
-  console.error('  node src/index.js cloudmanager analyze --programId <id> --environmentId <id> --service <name> --logName <name> --days <n> --outputDir <path>');
-  console.error('  node src/index.js cloudmanager tail --environmentId <id> --service <name> --logName <name> [--programId <id>]');
+  console.error('  npx aem-log-analyzer <path-to-log-file>');
+  console.error('  npx aem-log-analyzer analyze <path-to-log-file>');
+  console.error('  npx aem-log-analyzer dashboard');
+  console.error('  npx aem-log-analyzer cloudmanager analyze --programId <id> --environmentId <id> --service <name> --logName <name> --days <n> --outputDir <path>');
+  console.error('  npx aem-log-analyzer cloudmanager tail --environmentId <id> --service <name> --logName <name> [--programId <id>]');
 }
 
 function ensureLocalFile(filePath) {
@@ -220,8 +225,8 @@ function printAnalysisPayload(payload) {
   if (payload.logType === 'cdn') {
     console.log('--- Summary ---');
     console.log(`Total Requests: ${payload.summary.totalRequests}`);
-    console.log(`Avg TTFB:       ${payload.summary.avgTtfb} ms`);
-    console.log(`Avg TTLB:       ${payload.summary.avgTtlb} ms`);
+    console.log(`Avg TTFB:       ${formatLatency(payload.summary.ttfbSamples ? payload.summary.avgTtfb : null)}`);
+    console.log(`Avg TTLB:       ${formatLatency(payload.summary.ttlbSamples ? payload.summary.avgTtlb : null)}`);
     console.log(`Cache Hit Ratio:${payload.summary.cacheHitRatio}%`);
     console.log('\n--- Top Status Codes ---');
     Object.entries(payload.statuses || {})
@@ -421,6 +426,12 @@ async function run() {
       process.exit(1);
     }
 
+    if (options.mode === 'dashboard') {
+      const { startServer } = require('./server');
+      startServer();
+      return;
+    }
+
     if (options.mode === 'cloudmanager') {
       if (options.action === 'tail') {
         await runCloudManagerTail(options.flags);
@@ -444,7 +455,12 @@ async function run() {
 }
 
 if (require.main === module) {
-  run();
+  // Report a rejected run instead of letting Node print an unhandled rejection
+  // (Sonar S9383), and keep the exit code meaningful for scripts.
+  run().catch((error) => {
+    console.error(`Error: ${error.message}`);
+    process.exitCode = 1;
+  });
 }
 
 module.exports = {

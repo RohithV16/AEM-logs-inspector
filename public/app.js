@@ -1,3 +1,6 @@
+/* String-key comparator (Sonar S2871): keeps the API's code-unit ordering. */
+const compareStrings = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 const filePathInput = document.getElementById('filePath');
 const analyzeBtn = document.getElementById('analyzeBtn');
 const sourceModeButtons = Array.from(document.querySelectorAll('[data-source-mode]'));
@@ -151,6 +154,7 @@ let currentAnalyzedFilePath = '';
 let currentBatchInput = null;
 let currentBatchSummary = null;
 let currentBatchLogType = '';
+let currentBundlePayload = null;
 let cloudManagerProgramsLoaded = false;
 let cloudManagerCommandPreviewPending = false;
 let cloudManagerLogOptions = [];
@@ -278,7 +282,7 @@ function syncThemeControls(resolvedTheme = getResolvedTheme()) {
 function refreshVisibleChartsForTheme() {
   if (!chartsToggleBtn || chartsToggleBtn.disabled || !chartsVisible) return;
   if (!currentBatchInput && !getActiveAnalysisFilePath()) return;
-  fetchChartsData();
+  void fetchChartsData();
 }
 
 function applyThemePreference({ persist = false } = {}) {
@@ -395,18 +399,117 @@ function countActiveFilters() {
   return count;
 }
 
+function basenameFromPath(value) {
+  const segments = String(value || '').split(/[\\/]/);
+  return segments[segments.length - 1] || String(value || '');
+}
+
+function shortenHomePath(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  return raw.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=$|[\\/])/, '~');
+}
+
+function setBundleViewMode(enabled) {
+  const levelFiltersEl = document.getElementById('levelFilters');
+  const rawSearchRowEl = document.getElementById('rawSearchRow');
+  if (levelFiltersEl) levelFiltersEl.classList.toggle('hidden', enabled);
+  if (rawSearchRowEl) rawSearchRowEl.classList.toggle('hidden', enabled);
+  if (resultViewChartsTab) resultViewChartsTab.disabled = enabled;
+  if (enabled && chartsTab) chartsTab.classList.add('hidden');
+}
+
+function renderBundleResults(data) {
+  if (!rawEventsSection) return;
+  const payload = data || currentBundlePayload || {};
+  const summary = payload.summary || {};
+  const files = Array.isArray(payload.files) ? payload.files : [];
+  const total = Number(summary.totalFiles ?? files.length);
+  const analyzed = Number(summary.analyzedFiles ?? files.filter(file => file.supported !== false).length);
+  const failed = Number(summary.failedFiles ?? files.filter(file => file.supported === false).length);
+  const counts = [
+    `${summary.totalErrors || 0} errors`,
+    `${summary.totalWarnings || 0} warnings`,
+    `${summary.totalRequests || 0} requests`,
+    `${summary.totalEvents || 0} events`
+  ].join(' • ');
+  const fileRows = files.map((file, index) => {
+    const supported = file.supported !== false;
+    const rows = Number(file.rows || 0);
+    const type = supported ? (LOG_TYPE_LABELS[file.logType] || file.logType || 'Log') : 'Unsupported';
+    return `
+      <div class="raw-event ${supported ? '' : 'error'}" data-index="${index}" style="animation-delay:${index * 30}ms">
+        <div class="raw-event-header">
+          <span class="level-badge ${supported ? 'INFO' : 'ERROR'}">${escapeHtml(String(file.logType || 'unknown').toUpperCase())}</span>
+          <span class="event-time">${escapeHtml(type)}</span>
+          <span class="event-message" title="${escapeHtml(file.fileName || '')}">${escapeHtml(file.fileName || 'Unknown file')}</span>
+          <span class="status-badge ${supported ? 'success' : 'error'}">${supported ? `${rows} row${rows === 1 ? '' : 's'}` : 'Failed'}</span>
+        </div>
+        ${file.warning ? `<div class="event-details" style="display:block"><div style="padding:0.65rem 1rem;color:var(--color-text-secondary);white-space:pre-wrap;">${escapeHtml(file.warning)}</div></div>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  rawEventsSection.innerHTML = `
+    <div class="pagination-header">
+      <div class="pagination-info">Archive bundle — ${analyzed} of ${total} file${total === 1 ? '' : 's'} analysed${failed ? `, ${failed} failed` : ''}. ${escapeHtml(counts)}</div>
+    </div>
+    ${fileRows || '<div class="pinned-empty">No log files were found in this archive.</div>'}
+  `;
+}
+
+async function handleBundleAnalysisComplete(data, context = {}) {
+  currentAnalysisMode = 'bundle';
+  currentLogType = 'bundle';
+  currentBundlePayload = data;
+  currentBatchInput = null;
+  currentBatchSummary = null;
+  currentBatchLogType = '';
+  currentAnalysisSummary = data.summary || null;
+  currentCorrelation = null;
+  setCurrentAnalyzedFilePath(context.analyzedFile || data.analyzedFile || '');
+  chartsToggleBtn.disabled = true;
+  chartsTab.classList.add('hidden');
+  setBundleViewMode(true);
+
+  document.querySelectorAll('.log-filter-panel').forEach(panel => panel.classList.add('hidden'));
+  exportCsvBtn.disabled = true;
+  exportJsonBtn.disabled = true;
+  exportPdfBtn.disabled = true;
+  document.getElementById('exportAllBtn').disabled = true;
+  if (exportRow) {
+    exportRow.classList.add('export-row-hidden');
+    exportRow.setAttribute('aria-hidden', 'true');
+  }
+
+  const warnings = Array.isArray(data.warnings) && data.warnings.length
+    ? data.warnings.join(' • ')
+    : (data.warning || '');
+  if (warnings) showToast(warnings, data.success === false ? 'error' : 'warning');
+
+  rawEventsData = [];
+  currentVisibleEventTotal = 0;
+  setResultView('events', { persist: false });
+  updateWorkspaceChrome();
+  updateWorkspaceSummary();
+  persistWorkspaceState();
+  renderBundleResults(data);
+}
+
 function buildWorkspaceTitle() {
   if (currentAnalysisMode === 'batch' && currentBatchSummary) {
     const totalFiles = currentBatchSummary.totalFiles || parseBatchInput(currentBatchInput || '').length;
     const batchLabel = currentBatchLogType === 'mixed'
       ? 'mixed log'
       : `${currentBatchLogType || 'batch'} log`;
-    return `Merged ${batchLabel} analysis across ${totalFiles} file${totalFiles === 1 ? '' : 's'}`;
+    if (totalFiles === 1) {
+      return `Mixed-format log analysis`;
+    }
+    return `Merged ${batchLabel} analysis across ${totalFiles} files`;
   }
 
   if (currentAnalyzedFilePath) {
-    const segments = currentAnalyzedFilePath.split(/[\\/]/);
-    return segments[segments.length - 1] || currentAnalyzedFilePath;
+    return basenameFromPath(currentAnalyzedFilePath) || currentAnalyzedFilePath;
   }
 
   if (activeTailSource === 'cloudmanager' && cloudManagerTailSession) {
@@ -428,7 +531,9 @@ function updateWorkspaceChrome() {
       ? 'Live'
       : currentAnalysisMode === 'batch'
         ? 'Merged'
-        : (currentLogType || 'Idle');
+        : currentLogType === 'bundle'
+          ? 'Bundle'
+          : (currentLogType || 'Idle');
     workspaceModeBadge.textContent = badgeLabel;
   }
   if (workspaceStatus) {
@@ -436,6 +541,8 @@ function updateWorkspaceChrome() {
       workspaceStatus.textContent = `Live tail is active. Use filters to focus the stream or switch back to Events and Charts without stopping the session.`;
     } else if (currentAnalysisMode === 'batch' && currentBatchSummary) {
       workspaceStatus.textContent = `Merged batch analysis is active. Refine filters to narrow the cross-file result set or pin events to keep them visible while you investigate.`;
+    } else if (currentAnalysisMode === 'bundle') {
+      workspaceStatus.textContent = `Archive bundle analysis loaded. Review each member's parsed type, row count and any warning below.`;
     } else if (currentAnalysisSummary) {
       workspaceStatus.textContent = `Analysis loaded. Use the sidebar to refine results, open Charts for distribution trends, or pin events that matter before changing filters.`;
     } else {
@@ -477,7 +584,7 @@ function setResultView(view, { persist = true } = {}) {
   }
 
   if (nextView === 'charts') {
-    fetchChartsData();
+    void fetchChartsData();
   }
 
   if (persist) persistWorkspaceState();
@@ -798,7 +905,7 @@ function updateCloudManagerCacheStatus() {
   const refreshedAt = cloudManagerLiveMetadata.lastLoadedAt
     ? new Date(cloudManagerLiveMetadata.lastLoadedAt).toLocaleString()
     : 'unknown';
-  const cacheRoot = cmOutputDirectoryInput?.value.trim() || cloudManagerCacheData.cacheRoot || '~/.aem-logs';
+  const cacheRoot = shortenHomePath(cmOutputDirectoryInput?.value.trim() || cloudManagerCacheData.cacheRoot || '~/.aem-logs');
   cmCacheStatus.textContent = `Programs loaded live from aio. Cache root: ${cacheRoot}. Last updated: ${refreshedAt}.`;
 }
 
@@ -850,7 +957,7 @@ function createCloudManagerRunRecord(base = {}) {
 function renderCloudManagerHistoryFilters() {
   if (!cmHistoryEnvironmentFilter) return;
   const history = readCloudManagerHistory();
-  const values = [...new Set(history.map((entry) => `${getCloudManagerEnvironmentLabel(entry)}::${entry.environmentId || ''}`))].sort();
+  const values = [...new Set(history.map((entry) => `${getCloudManagerEnvironmentLabel(entry)}::${entry.environmentId || ''}`))].sort(compareStrings);
   const current = cloudManagerHistoryFilters.environment;
   cmHistoryEnvironmentFilter.innerHTML = '<option value="">All environments</option>';
   values.forEach((value) => {
@@ -938,7 +1045,7 @@ function renderCloudManagerSummary(data) {
     ? data.downloadedFilesDetailed
     : (Array.isArray(data.downloadedFiles) ? data.downloadedFiles.map((filePath) => ({
         filePath,
-      fileName: filePath.split('/').pop() || filePath,
+      fileName: basenameFromPath(filePath) || filePath,
       service: '',
       logName: '',
       extractedDate: '',
@@ -1091,7 +1198,7 @@ function getRecentLocalDownloadCandidates() {
           tier: file.tier || tierGroup.tier || '',
           logName: file.logName || file.fileName || '',
           filePath: file.filePath,
-          fileName: file.fileName || (file.filePath ? file.filePath.split('/').pop() : ''),
+          fileName: file.fileName || (file.filePath ? basenameFromPath(file.filePath) : ''),
           supported: file.supported !== false,
           unsupportedReason: file.unsupportedReason || '',
           logFamily: file.logFamily || '',
@@ -1550,7 +1657,7 @@ function renderLocalDownloadsList() {
           tier: file.tier || tierGroup.tier || '',
           logName: file.logName || file.fileName || '',
           filePath: file.filePath,
-          fileName: file.fileName || (file.filePath ? file.filePath.split('/').pop() : ''),
+          fileName: file.fileName || (file.filePath ? basenameFromPath(file.filePath) : ''),
           supported: file.supported !== false,
           unsupportedReason: file.unsupportedReason || '',
           logFamily: file.logFamily || '',
@@ -1667,7 +1774,7 @@ function renderLocalDownloadsList() {
         dateGroups[date].push(file);
       });
 
-      const sortedDates = Object.keys(dateGroups).sort().reverse();
+      const sortedDates = Object.keys(dateGroups).sort(compareStrings).reverse();
 
       html += `
         <div class="cm-tier-subgroup">
@@ -1911,7 +2018,7 @@ function setSourceMode(mode, { persist = true } = {}) {
     updateCloudManagerCacheStatus();
     updateCloudManagerActionState();
     renderCloudManagerHistory();
-    ensureCloudManagerProgramsLoaded();
+    void ensureCloudManagerProgramsLoaded();
   }
 
   updateWorkspaceChrome();
@@ -2230,6 +2337,8 @@ if (workspaceClearBtn) {
     currentBatchInput = null;
     currentBatchSummary = null;
     currentBatchLogType = '';
+    currentBundlePayload = null;
+    setBundleViewMode(false);
     currentCorrelation = null;
     pinnedEntries = [];
     setCurrentAnalyzedFilePath('');
@@ -3397,6 +3506,20 @@ function hideCloudManagerDownloadProgress() {
 }
 
 async function handleAnalysisComplete(data, context = {}) {
+  if (data.logType === 'mixed') {
+    const analyzedFile = context.analyzedFile || data.analyzedFile || getActiveAnalysisFilePath();
+    if (data.warning) showToast(data.warning, 'warning');
+    await handleBatchAnalysisComplete({ ...data, batchLogType: 'mixed', warnings: [] }, parseBatchInput(analyzedFile));
+    return;
+  }
+
+  if (data.logType === 'bundle') {
+    await handleBundleAnalysisComplete(data, context);
+    return;
+  }
+
+  currentBundlePayload = null;
+  setBundleViewMode(false);
   currentAnalysisMode = 'single';
   currentBatchInput = null;
   currentBatchSummary = null;
@@ -3409,9 +3532,9 @@ async function handleAnalysisComplete(data, context = {}) {
   currentLogType = data.logType || 'error';
 
   if (data.warning) {
-    // Detected, but nothing parsed (wrong parser or an unexpected variant) — say so
-    // instead of rendering an empty workspace.
-    showToast(data.warning, 'error');
+    // An empty result is an error; a low-confidence/mixed notice on a usable
+    // result is a warning. Both used to be styled as errors.
+    showToast(data.warning, data.emptyResult ? 'error' : 'warning');
   }
   if (currentLogType === 'error') {
     resetErrorFilterState({ preserveDates: true });
@@ -3463,7 +3586,7 @@ async function handleAnalysisComplete(data, context = {}) {
   // Populate filters based on log type
   if (currentLogType === 'error') {
     // Error log filters
-    const categories = data.results ? [...new Set(data.results.map(r => r.category || 'Other'))].sort() : [];
+    const categories = data.results ? [...new Set(data.results.map(r => r.category || 'Other'))].sort(compareStrings) : [];
     if (categoryFilter) {
       categoryFilter.innerHTML = '<option value="">All Categories</option>';
       categories.forEach(c => {
@@ -3525,6 +3648,8 @@ async function handleAnalysisComplete(data, context = {}) {
 }
 
 async function handleBatchAnalysisComplete(data, input) {
+  currentBundlePayload = null;
+  setBundleViewMode(false);
   currentAnalysisMode = 'batch';
   currentBatchLogType = data.batchLogType || 'error';
   /* A member detection could not type contributes no rows and the batch still
@@ -3736,7 +3861,7 @@ function renderCharts(timeline, loggerDist, hourlyHeatmap, threadDist) {
     }
   };
   const ctx1 = document.getElementById('timelineChart').getContext('2d');
-  const dates = Object.keys(timeline).sort();
+  const dates = Object.keys(timeline).sort(compareStrings);
   const errors = dates.map(d => timeline[d].ERROR || 0);
   const warnings = dates.map(d => timeline[d].WARN || 0);
 
@@ -4278,7 +4403,7 @@ function scheduleErrorFilterRefresh() {
   if (currentLogType !== 'error') return;
   clearTimeout(errorFilterRefreshTimer);
   errorFilterRefreshTimer = setTimeout(() => {
-    refreshErrorFilterOptions();
+    void refreshErrorFilterOptions();
   }, 120);
 }
 
@@ -4296,13 +4421,11 @@ function highlightText(text, searchTerm, isRegex = false) {
   if (!searchTerm || !text) return escapeHtml(text || '');
   const escaped = escapeHtml(text);
   try {
-    if (isRegex) {
-      const regex = new RegExp(`(${escapeRegex(searchTerm)})`, 'gi');
-      return escaped.replace(regex, '<mark>$1</mark>');
-    } else {
-      const regex = new RegExp(`(${escapeRegex(searchTerm)})`, 'gi');
-      return escaped.replace(regex, '<mark>$1</mark>');
-    }
+    // Both branches used to build the same escaped pattern, so a regex search
+    // was highlighted literally (Sonar S3923). A regex term is used as typed.
+    const source = isRegex ? searchTerm : escapeRegex(searchTerm);
+    const regex = new RegExp(`(${source})`, 'gi');
+    return escaped.replace(regex, '<mark>$1</mark>');
   } catch {
     return escaped;
   }
@@ -4486,12 +4609,12 @@ function applyRawEventFilters() {
   }
 
   if (currentAnalysisMode === 'batch' && currentBatchInput) {
-    fetchRawEvents(1);
+    void fetchRawEvents(1);
     return;
   }
 
-  fetchRawEvents(1);
-  if (chartsVisible) fetchChartsData();
+  void fetchRawEvents(1);
+  if (chartsVisible) void fetchChartsData();
 }
 
 applyFiltersBtn.addEventListener('click', applyRawEventFilters);
@@ -4767,7 +4890,7 @@ function handleTailSocketMessage(data) {
       activeTailSource = '';
       setCloudManagerTailStatus('Cloud Manager live tail stopped.');
       renderCloudManagerTailPanel();
-      refreshCloudManagerCommandPreview('download');
+      void refreshCloudManagerCommandPreview('download');
     }
     if (tailStatus) {
       tailStatus.textContent = 'Tail stopped';
@@ -4803,7 +4926,7 @@ function openTailSocket(onOpen) {
       activeTailSource = '';
       cloudManagerTailSession = null;
       setCloudManagerTailStatus('Cloud Manager live tail disconnected.');
-      refreshCloudManagerCommandPreview('download');
+      void refreshCloudManagerCommandPreview('download');
     }
     updateTailControls();
     hideTailPanel();
@@ -4848,7 +4971,7 @@ function startCloudManagerTail() {
   activeTailSource = 'cloudmanager';
   setCloudManagerTailStatus('Starting Cloud Manager live tail...');
   renderCloudManagerTailPanel();
-  refreshCloudManagerCommandPreview('tail');
+  void refreshCloudManagerCommandPreview('tail');
   updateWorkspaceChrome();
   updateWorkspaceSummary();
 
@@ -4907,6 +5030,11 @@ function scrollRawEventsToTop() {
 async function fetchRawEvents(page = 1, options = {}) {
   const { scrollToTop = false } = options;
   rawEventsPage = page;
+
+  if (currentAnalysisMode === 'bundle') {
+    renderBundleResults(currentBundlePayload);
+    return;
+  }
 
   if (currentAnalysisMode === 'batch' && currentBatchInput) {
     let batchFilters;
@@ -5218,7 +5346,7 @@ function renderRawEvents(events, total, page, perPage, logType = 'error') {
 }
 
 function changeRawEventsPage(page) {
-  fetchRawEvents(page, { scrollToTop: true });
+  void fetchRawEvents(page, { scrollToTop: true });
 }
 
 function changeRawEventsPerPage(nextValue) {
@@ -5226,7 +5354,7 @@ function changeRawEventsPerPage(nextValue) {
   if (!RAW_EVENTS_PAGE_SIZE_OPTIONS.has(parsed) || parsed === rawEventsPerPage) return;
   rawEventsPerPage = parsed;
   localStorage.setItem(RAW_EVENTS_PAGE_SIZE_STORAGE_KEY, String(parsed));
-  fetchRawEvents(1, { scrollToTop: true });
+  void fetchRawEvents(1, { scrollToTop: true });
 }
 
 function formatStackTrace(trace) {
@@ -5586,7 +5714,7 @@ window.copyEventJson = (btn, index) => {
   const event = btn.closest('.raw-event');
   const jsonView = event.querySelector('.json-view');
   if (jsonView) {
-    navigator.clipboard.writeText(jsonView.textContent).then(() => {
+    void navigator.clipboard.writeText(jsonView.textContent).then(() => {
       btn.textContent = 'Copied!';
       setTimeout(() => btn.textContent = 'Copy JSON', 1500);
     });
@@ -5631,7 +5759,7 @@ document.querySelectorAll('.level-chip').forEach(chip => {
     filters.level = rawEventsLevel;
     filterTailEntries();
     if (!activeTailSource) {
-      fetchRawEvents(1);
+      void fetchRawEvents(1);
     }
   });
 });
@@ -5647,7 +5775,7 @@ rawSearchBtn.addEventListener('click', () => {
   if (currentAnalysisMode === 'batch' && currentBatchInput) {
     applyRawEventFilters();
   } else {
-    fetchRawEvents(1);
+    void fetchRawEvents(1);
   }
 });
 rawSearchInput.addEventListener('keydown', (e) => {
@@ -5660,7 +5788,7 @@ rawSearchInput.addEventListener('keydown', (e) => {
   if (currentAnalysisMode === 'batch' && currentBatchInput) {
     applyRawEventFilters();
   } else {
-    fetchRawEvents(1);
+    void fetchRawEvents(1);
   }
 });
 
@@ -5941,8 +6069,8 @@ updateCloudManagerHintState();
 renderCloudManagerLogOptions();
 renderCloudManagerTailPanel();
 setSourceMode(currentSourceMode, { persist: false });
-refreshCloudManagerCommandPreview();
-updateCloudManagerActionState();
+void refreshCloudManagerCommandPreview();
+void updateCloudManagerActionState();
 updateTailControls();
 syncCloudManagerWorkspace();
 setResultView(currentResultView || 'events', { persist: false });
@@ -6365,7 +6493,7 @@ function filterTailEntries() {
   const entries = tailFeed.querySelectorAll('.tail-entry');
   let visibleCount = 0;
   entries.forEach(entryEl => {
-    const index = parseInt(entryEl.dataset.index, 10);
+    const index = Number.parseInt(entryEl.dataset.index, 10);
     const entry = tailEntries.find(e => e._index === index);
     if (entry && checkTailEntryShouldShow(entry)) {
       entryEl.classList.remove('filtered-out');
@@ -6419,7 +6547,7 @@ function scrollTailToTop() {
 
 function exportTailBuffer(format) {
   const entriesToExport = Array.from(tailFeed.querySelectorAll('.tail-entry:not(.filtered-out)')).map(el => {
-    const index = parseInt(el.dataset.index, 10);
+    const index = Number.parseInt(el.dataset.index, 10);
     return tailEntries.find(e => e._index === index);
   }).filter(Boolean);
 
@@ -6441,7 +6569,7 @@ function exportTailBuffer(format) {
 function copyTailEntry(index) {
   const entry = tailEntries.find(e => e._index === index);
   if (entry) {
-    navigator.clipboard.writeText(JSON.stringify(entry, null, 2)).then(() => {
+    void navigator.clipboard.writeText(JSON.stringify(entry, null, 2)).then(() => {
       showToast('Copied to clipboard', 'success');
     });
   }

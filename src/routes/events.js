@@ -16,6 +16,7 @@ const { validateFilePath, sanitizeErrorMessage } = require('../utils/files');
 const { isSafeRegex } = require('../utils/regex');
 const { assertParsableNumericFilters } = require('../utils/filters');
 const { parseTimestampAsUtc } = require('../utils/dates');
+const { normalizeFilterAliases } = require('../utils/filterAliases');
 
 /* A bound that cannot be parsed used to be dropped, so a bad from/to returned
    every row while reporting success (LOG-TYPES.md: a bound that cannot be
@@ -61,7 +62,7 @@ function createEventsRouter() {
             cache, cacheStatus, clientCountry, country, pop, host, minTtfb, maxTtfb,
             minTtlb, maxTtlb,
             filterAction, farm,
-            module, errorCode, code, clientIp, ip } = req.body;
+            module, errorCode, code, clientIp, ip    } = normalizeFilterAliases(req.body || {});
 
     try {
       let targetPath;
@@ -106,8 +107,8 @@ function createEventsRouter() {
         logOptions: { levels: 'all' }
       });
 
-      const safePage = Math.max(1, parseInt(page, 10) || 1);
-      const safePerPage = Math.max(1, parseInt(perPage, 10) || 50);
+      const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
+      const safePerPage = Math.max(1, Number.parseInt(perPage, 10) || 50);
 
       /* Dispatcher log: filter by level, action, farm, cache, date, search */
       if (logType === 'dispatcher') {
@@ -115,8 +116,8 @@ function createEventsRouter() {
           level: level || severity,
           filterAction,
           farm,
-          cache: cacheStatus || cache,
-          cacheStatus: cacheStatus || cache,
+          cache,
+          cacheStatus: cache,
           search,
           from: fromBound,
           to: toBound
@@ -168,7 +169,7 @@ function createEventsRouter() {
       if (logType === 'request' || logType === 'access') {
         const requestFilters = {
           search, from: fromBound, to: toBound, method,
-          status: httpStatus || status,
+          status,
           /* buildRequestFilter speaks minTime/maxTime; the dashboard and the
              batch vocabulary use minResponseTime/maxResponseTime. Accept both. */
           minTime: minResponseTime ?? minTime,
@@ -195,12 +196,15 @@ function createEventsRouter() {
       if (logType === 'cdn') {
         const cdnFilters = {
           search, from: fromBound, to: toBound, method,
-          status: httpStatus || status,
+          status,
           /* Same aliases the batch matcher publishes: `country`/`clientCountry`
              and `cache`/`cacheStatus`. buildCDNFilter reads cache/country, so the
              alternate spelling was silently dropped here. */
           cache: cache || cacheStatus,
-          country: clientCountry || country,
+          country,
+          /* buildCDNFilter now reads the client IP the batch matcher advertises
+             (IMP-05); this branch did not forward it, so the route ignored it. */
+          clientIp,
           pop, host, minTtfb, maxTtfb,
           /* buildCDNFilter reads both TTLB bounds and /api/filter applies
              them, but this branch copied only the two TTFB bounds, so a TTLB
@@ -223,7 +227,7 @@ function createEventsRouter() {
       }
 
       /* AEM Error log: Build filter with support for level, logger, thread, pod, package, exception, category */
-      const activeFilters = { level, search, from: fromBound, to: toBound, logger, thread, pod, package: pkg, exception, category, httpMethod, requestPath };
+      const activeFilters = { level: level || severity, search, from: fromBound, to: toBound, logger, thread, pod, package: pkg, exception, category, httpMethod, requestPath };
       const { entries: events, total, levelCounts } = await extractPageWithBaseCounts(
         targetPath,
         activeFilters,

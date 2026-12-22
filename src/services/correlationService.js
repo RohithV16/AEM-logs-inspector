@@ -1,6 +1,7 @@
 const path = require('path');
 
 const { parseTimestampAsUtc } = require('../utils/dates');
+const { compareStrings } = require('../utils/sort');
 
 const INCIDENT_WINDOW_MINUTES = 30;
 
@@ -52,7 +53,7 @@ function getTimestampValue(timestamp) {
   // out reordered and one real incident split into several. Read zone-less ISO
   // as UTC, the same way the rest of the pipeline does.
   const resolved = parsed || parseTimestampAsUtc(timestamp);
-  const value = resolved ? resolved.getTime() : NaN;
+  const value = resolved ? resolved.getTime() : Number.NaN;
   return Number.isNaN(value) ? 0 : value;
 }
 
@@ -368,9 +369,9 @@ function buildCorrelationData(events) {
 
 function buildFilterOptionsFromStats(stats, batchLogType) {
   const requestOptions = () => ({
-    methods: Object.keys(stats.methods || {}).sort(),
+    methods: Object.keys(stats.methods || {}).sort(compareStrings),
     statuses: Object.keys(stats.statuses || {}).map(Number).sort((a, b) => a - b),
-    pods: Object.keys(stats.pods || {}).sort()
+    pods: Object.keys(stats.pods || {}).sort(compareStrings)
   });
 
   if (batchLogType === 'request') {
@@ -379,39 +380,39 @@ function buildFilterOptionsFromStats(stats, batchLogType) {
 
   if (batchLogType === 'access') {
     return {
-      methods: Object.keys(stats.methods || {}).sort(),
+      methods: Object.keys(stats.methods || {}).sort(compareStrings),
       statuses: Object.keys(stats.statuses || {}).map(Number).sort((a, b) => a - b),
-      clientIps: Object.keys(stats.clientIps || {}).sort()
+      clientIps: Object.keys(stats.clientIps || {}).sort(compareStrings)
     };
   }
 
   if (batchLogType === 'cdn') {
     return {
-      methods: Object.keys(stats.methods || {}).sort(),
+      methods: Object.keys(stats.methods || {}).sort(compareStrings),
       statuses: Object.keys(stats.statuses || {}).map(Number).sort((a, b) => a - b),
-      cacheStatuses: Object.keys(stats.cacheStatuses || {}).sort(),
-      countries: Object.keys(stats.countries || {}).sort(),
-      pops: Object.keys(stats.pops || {}).sort(),
-      hosts: Object.keys(stats.hosts || {}).sort()
+      cacheStatuses: Object.keys(stats.cacheStatuses || {}).sort(compareStrings),
+      countries: Object.keys(stats.countries || {}).sort(compareStrings),
+      pops: Object.keys(stats.pops || {}).sort(compareStrings),
+      hosts: Object.keys(stats.hosts || {}).sort(compareStrings)
     };
   }
 
   if (batchLogType === 'dispatcher') {
     return {
-      levels: Object.keys(stats.levels || {}).sort(),
-      filterActions: Object.keys(stats.filterActions || {}).sort(),
-      farms: Object.keys(stats.farms || {}).sort(),
-      renderers: Object.keys(stats.renderers || {}).sort(),
-      cacheStatuses: Object.keys(stats.cacheStatuses || {}).sort()
+      levels: Object.keys(stats.levels || {}).sort(compareStrings),
+      filterActions: Object.keys(stats.filterActions || {}).sort(compareStrings),
+      farms: Object.keys(stats.farms || {}).sort(compareStrings),
+      renderers: Object.keys(stats.renderers || {}).sort(compareStrings),
+      cacheStatuses: Object.keys(stats.cacheStatuses || {}).sort(compareStrings)
     };
   }
 
   if (batchLogType === 'httpderror') {
     return {
-      levels: Object.keys(stats.levels || {}).sort(),
-      modules: Object.keys(stats.modules || {}).sort(),
-      errorCodes: Object.keys(stats.errorCodes || {}).sort(),
-      clientIps: Object.keys(stats.clientIps || {}).sort()
+      levels: Object.keys(stats.levels || {}).sort(compareStrings),
+      modules: Object.keys(stats.modules || {}).sort(compareStrings),
+      errorCodes: Object.keys(stats.errorCodes || {}).sort(compareStrings),
+      clientIps: Object.keys(stats.clientIps || {}).sort(compareStrings)
     };
   }
 
@@ -419,39 +420,39 @@ function buildFilterOptionsFromStats(stats, batchLogType) {
     return {
       request: requestOptions(),
       access: {
-        methods: Object.keys(stats.methods || {}).sort(),
+        methods: Object.keys(stats.methods || {}).sort(compareStrings),
         statuses: Object.keys(stats.statuses || {}).map(Number).sort((a, b) => a - b),
-        clientIps: Object.keys(stats.clientIps || {}).sort()
+        clientIps: Object.keys(stats.clientIps || {}).sort(compareStrings)
       },
       cdn: {
-        methods: Object.keys(stats.methods || {}).sort(),
+        methods: Object.keys(stats.methods || {}).sort(compareStrings),
         statuses: Object.keys(stats.statuses || {}).map(Number).sort((a, b) => a - b),
-        cacheStatuses: Object.keys(stats.cacheStatuses || {}).sort(),
-        countries: Object.keys(stats.countries || {}).sort(),
-        pops: Object.keys(stats.pops || {}).sort(),
-        hosts: Object.keys(stats.hosts || {}).sort()
+        cacheStatuses: Object.keys(stats.cacheStatuses || {}).sort(compareStrings),
+        countries: Object.keys(stats.countries || {}).sort(compareStrings),
+        pops: Object.keys(stats.pops || {}).sort(compareStrings),
+        hosts: Object.keys(stats.hosts || {}).sort(compareStrings)
       },
       dispatcher: {
-        filterActions: Object.keys(stats.filterActions || {}).sort(),
-        farms: Object.keys(stats.farms || {}).sort(),
-        renderers: Object.keys(stats.renderers || {}).sort(),
-        cacheStatuses: Object.keys(stats.cacheStatuses || {}).sort()
+        filterActions: Object.keys(stats.filterActions || {}).sort(compareStrings),
+        farms: Object.keys(stats.farms || {}).sort(compareStrings),
+        renderers: Object.keys(stats.renderers || {}).sort(compareStrings),
+        cacheStatuses: Object.keys(stats.cacheStatuses || {}).sort(compareStrings)
       },
       httpderror: {
-        modules: Object.keys(stats.modules || {}).sort(),
-        errorCodes: Object.keys(stats.errorCodes || {}).sort(),
-        clientIps: Object.keys(stats.clientIps || {}).sort()
+        modules: Object.keys(stats.modules || {}).sort(compareStrings),
+        errorCodes: Object.keys(stats.errorCodes || {}).sort(compareStrings),
+        clientIps: Object.keys(stats.clientIps || {}).sort(compareStrings)
       }
     };
   }
 
   if (batchLogType === 'error') {
     return {
-      loggers: Object.keys(stats.loggers || {}).sort(),
-      threads: Object.keys(stats.threads || {}).sort(),
-      pods: Object.keys(stats.pods || {}).sort(),
-      packages: Object.keys(stats.packages || {}).sort(),
-      exceptions: Object.keys(stats.exceptions || {}).sort()
+      loggers: Object.keys(stats.loggers || {}).sort(compareStrings),
+      threads: Object.keys(stats.threads || {}).sort(compareStrings),
+      pods: Object.keys(stats.pods || {}).sort(compareStrings),
+      packages: Object.keys(stats.packages || {}).sort(compareStrings),
+      exceptions: Object.keys(stats.exceptions || {}).sort(compareStrings)
     };
   }
 

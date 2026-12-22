@@ -1,5 +1,6 @@
 /* === Imports === */
 const express = require('express');
+const path = require('path');
 const { execFile } = require('child_process');
 const { WebSocketServer } = require('ws');
 const { detectLogType } = require('./parser');
@@ -18,6 +19,8 @@ const { createCloudManagerRouter, performCloudManagerDownload } = require('./rou
 
 /* === Express App Setup === */
 const app = express();
+// Do not advertise the framework version in every response (Sonar S5689).
+app.disable('x-powered-by');
 const DASHBOARD_URL = `http://localhost:${PORT}`;
 
 /* === Request ID Middleware === */
@@ -28,7 +31,7 @@ app.use((req, res, next) => {
 });
 
 app.use(express.json({ limit: '500mb' }));
-app.use(express.static('public'));
+app.use(express.static(path.join(__dirname, '..', 'public')));
 
 app.use('/api', createAnalyzeRouter());
 app.use('/api', createMultiErrorRouter());
@@ -196,7 +199,7 @@ function startServer() {
     const opener = process.platform === 'darwin'
       ? 'open'
       : process.platform === 'win32'
-        ? 'cmd'
+        ? (process.env.ComSpec || 'cmd.exe')
         : 'xdg-open';
 
     const args = process.platform === 'win32'
