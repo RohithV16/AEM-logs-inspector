@@ -1,5 +1,4 @@
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const requestLogService = require('../../src/services/requestLogService');
 const cdnLogService = require('../../src/services/cdnLogService');
@@ -8,7 +7,37 @@ const { detectLogType, detectLogSignature, detectLogTypeFromLine, detectLogFamil
 const { analyzeResolvedLogFile } = require('../../src/services/logAnalysisService');
 const { clearCache } = require('../../src/utils/analysisCache');
 
-const REAL_LOG_DIR = '/Users/rvenat01/Downloads/cloudmanager/167805/1796674';
+/* Optional local smoke tests: point AEM_REAL_LOG_DIR at a Cloud Manager
+   download directory (for example ~/Downloads/cloudmanager/<program>/<env>)
+   to run them. The repository does not store an author-specific path or
+   environment id; when the variable is unset or no matching log exists the
+   tests return early. */
+const REAL_LOG_DIR = process.env.AEM_REAL_LOG_DIR || '';
+
+function findRealLogFile(service, nameFragment) {
+  if (!REAL_LOG_DIR) return null;
+  const root = path.join(REAL_LOG_DIR, 'author', service);
+  if (!fs.existsSync(root)) return null;
+  const stack = [root];
+  while (stack.length) {
+    const current = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (entry.isFile() && entry.name.includes(nameFragment)) {
+        return fullPath;
+      }
+    }
+  }
+  return null;
+}
 
 describe('Real Log Files Analysis', () => {
   beforeEach(() => {
@@ -17,9 +46,9 @@ describe('Real Log Files Analysis', () => {
 
   describe('Request Log Analysis with Real Files', () => {
     test('analyzes real request log from cloudmanager', async () => {
-      const requestLogPath = path.join(REAL_LOG_DIR, 'author/aemrequest/2026-04-04T15-10-39-001Z/1796674-author-aemrequest-2026-04-04.log');
+      const requestLogPath = findRealLogFile('aemrequest', '-author-aemrequest-');
       
-      if (!fs.existsSync(requestLogPath)) {
+      if (!requestLogPath) {
         return;
       }
 
@@ -33,9 +62,9 @@ describe('Real Log Files Analysis', () => {
 
   describe('CDN Log Analysis with Real Files', () => {
     test('analyzes real CDN log from cloudmanager', async () => {
-      const cdnLogPath = path.join(REAL_LOG_DIR, 'author/cdn/2026-04-04T15-10-46-645Z/1796674-author-cdn-2026-04-04.log');
+      const cdnLogPath = findRealLogFile('cdn', '-author-cdn-');
       
-      if (!fs.existsSync(cdnLogPath)) {
+      if (!cdnLogPath) {
         return;
       }
 
@@ -50,9 +79,9 @@ describe('Real Log Files Analysis', () => {
 
   describe('Error Log Analysis with Real Files', () => {
     test('analyzes real error log from cloudmanager', async () => {
-      const errorLogPath = path.join(REAL_LOG_DIR, 'author/aemerror/2026-04-04T15-10-55-031Z/1796674-author-aemerror-2026-04-04.log');
+      const errorLogPath = findRealLogFile('aemerror', '-author-aemerror-');
       
-      if (!fs.existsSync(errorLogPath)) {
+      if (!errorLogPath) {
         return;
       }
 
@@ -65,9 +94,9 @@ describe('Real Log Files Analysis', () => {
 
   describe('Log Signature Detection', () => {
     test('detects request log signature from real file', async () => {
-      const requestLogPath = path.join(REAL_LOG_DIR, 'author/aemrequest/2026-04-04T15-10-39-001Z/1796674-author-aemrequest-2026-04-04.log');
+      const requestLogPath = findRealLogFile('aemrequest', '-author-aemrequest-');
       
-      if (!fs.existsSync(requestLogPath)) {
+      if (!requestLogPath) {
         return;
       }
 
@@ -78,9 +107,9 @@ describe('Real Log Files Analysis', () => {
     });
 
     test('detects error log signature from real file', async () => {
-      const errorLogPath = path.join(REAL_LOG_DIR, 'author/aemerror/2026-04-04T15-10-55-031Z/1796674-author-aemerror-2026-04-04.log');
+      const errorLogPath = findRealLogFile('aemerror', '-author-aemerror-');
       
-      if (!fs.existsSync(errorLogPath)) {
+      if (!errorLogPath) {
         return;
       }
 
@@ -91,9 +120,9 @@ describe('Real Log Files Analysis', () => {
     });
 
     test('detects CDN log signature from real file', async () => {
-      const cdnLogPath = path.join(REAL_LOG_DIR, 'author/cdn/2026-04-04T15-10-46-645Z/1796674-author-cdn-2026-04-04.log');
+      const cdnLogPath = findRealLogFile('cdn', '-author-cdn-');
       
-      if (!fs.existsSync(cdnLogPath)) {
+      if (!cdnLogPath) {
         return;
       }
 
@@ -104,9 +133,9 @@ describe('Real Log Files Analysis', () => {
     });
 
     test('detects access log signature from real file', async () => {
-      const accessLogPath = path.join(REAL_LOG_DIR, 'author/aemaccess/2026-04-04T15-10-30-200Z/1796674-author-aemaccess-2026-04-04.log');
+      const accessLogPath = findRealLogFile('aemaccess', '-author-aemaccess-');
       
-      if (!fs.existsSync(accessLogPath)) {
+      if (!accessLogPath) {
         return;
       }
 
@@ -138,7 +167,7 @@ describe('Log Type Detection Functions', () => {
   });
 
   test('getLogTypeFromFileName extracts type from filename', () => {
-    const fileName = '1796674-author-aemerror-2026-04-04.log';
+    const fileName = 'p12345-e67890-author-aemerror-2026-04-04.log';
     const logType = getLogTypeFromFileName(fileName);
     expect(logType).toBeTruthy();
   });
@@ -146,9 +175,9 @@ describe('Log Type Detection Functions', () => {
 
 describe('Log Analysis Service', () => {
   test('analyzeResolvedLogFile returns a result for real files', async () => {
-    const errorLogPath = path.join(REAL_LOG_DIR, 'author/aemerror/2026-04-04T15-10-55-031Z/1796674-author-aemerror-2026-04-04.log');
+    const errorLogPath = findRealLogFile('aemerror', '-author-aemerror-');
     
-    if (!fs.existsSync(errorLogPath)) {
+    if (!errorLogPath) {
       return;
     }
 
@@ -158,9 +187,9 @@ describe('Log Analysis Service', () => {
   });
 
   test('analyzeResolvedLogFile returns a result for request log', async () => {
-    const requestLogPath = path.join(REAL_LOG_DIR, 'author/aemrequest/2026-04-04T15-10-39-001Z/1796674-author-aemrequest-2026-04-04.log');
+    const requestLogPath = findRealLogFile('aemrequest', '-author-aemrequest-');
     
-    if (!fs.existsSync(requestLogPath)) {
+    if (!requestLogPath) {
       return;
     }
 

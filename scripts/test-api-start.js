@@ -1,9 +1,12 @@
 /* Cross-platform runner for `npm run test:api:start`: starts the dashboard
-   server, waits for port 3000, runs the API smoke script, then shuts the server
-   down. Uses Node's child_process instead of POSIX shell `&`/`kill` syntax. */
-const { spawn } = require('child_process');
+   server, waits for port 3000, runs the API smoke suite in-process, then shuts
+   the server down. The user-supplied log path is never passed as a child
+   process argument. */
+const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const { spawn } = require('child_process');
+const { runApiSmokeTests } = require('./test-api');
 
 const ROOT = path.join(__dirname, '..');
 const fileName = process.argv[2] || path.join('tests', 'fixtures', 'author_aemerror.log');
@@ -32,20 +35,25 @@ function waitForServer(timeoutMs = 15000) {
 }
 
 async function main() {
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    console.error(`Log file not found or not a file: ${filePath}`);
+    process.exitCode = 1;
+    return;
+  }
+
   const server = spawn(process.execPath, [path.join(ROOT, 'src', 'server.js')], {
     cwd: ROOT,
     env: { ...process.env, NO_OPEN_BROWSER: '1' },
     stdio: 'ignore'
   });
 
-  let testProcess = null;
   let shuttingDown = false;
   const shutdown = (code = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    if (testProcess && !testProcess.killed) testProcess.kill();
     if (server && !server.killed) server.kill();
     process.exitCode = code;
+    setImmediate(() => process.exit(process.exitCode || 0));
   };
 
   process.once('SIGINT', () => shutdown(130));
@@ -57,23 +65,16 @@ async function main() {
 
   await waitForServer();
 
-  const exitCode = await new Promise((resolve) => {
-    testProcess = spawn(process.execPath, [path.join(ROOT, 'scripts', 'test-api.js'), filePath], {
-      cwd: ROOT,
-      stdio: 'inherit'
-    });
-    testProcess.once('error', (error) => {
-      console.error(`Failed to run API smoke script: ${error.message}`);
-      resolve(1);
-    });
-    testProcess.once('close', (code) => resolve(code === null ? 1 : code));
-  });
-
-  shutdown(exitCode);
-  setImmediate(() => process.exit(process.exitCode || 0));
+  try {
+    const result = await runApiSmokeTests(filePath, { baseUrl: BASE_URL });
+    shutdown(result.exitCode);
+  } catch (error) {
+    console.error(error.message || error);
+    shutdown(1);
+  }
 }
 
 main().catch((error) => {
   console.error(error.message || error);
-  process.exit(1);
+  process.exitCode = 1;
 });

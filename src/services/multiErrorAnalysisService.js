@@ -451,15 +451,13 @@ function buildBatchFiltersFromBody(body = {}) {
     maxTtlb
   });
 
-  /* The batch matcher compares a NaN bound against every row, so an
-     unreadable `status`/`minTime` answered zero rows with success:true while
-     the single-file routes returned the whole file. Report it instead, the
-     same way assertParsableDateBounds() reports an unreadable date. */
-  assertParsableNumericFilters(merged);
-  // One precedence rule for both positions: an explicitly supplied canonical
-  // value wins, whichever spelling the caller used is then populated for every
-  // consumer below (IMP-11).
-  return normalizeFilterAliases(merged);
+  /* One precedence rule for both positions: an explicitly supplied canonical
+     value wins, whichever spelling the caller used is then populated for every
+     consumer below (IMP-11). Normalise before validating so a conflicting
+     invalid alias does not fail when the canonical spelling is valid. */
+  const normalized = normalizeFilterAliases(merged);
+  assertParsableNumericFilters(normalized);
+  return normalized;
 }
 
 async function resolveBatchSources(input) {

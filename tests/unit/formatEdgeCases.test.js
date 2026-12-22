@@ -130,6 +130,15 @@ describe('log-format edge cases', () => {
       expect(entry.url).toBe('/content/日本語.html');
     });
 
+    test('malformed long access and dispatcher lines are rejected without backtracking', () => {
+      const longToken = 'a'.repeat(20000);
+      expect(parseAccessLine(`10.0.0.5 - - [29/Mar/2026:00:00:00 +0000] "GET /a HTTP/1.1" 200 12 "-" "${longToken}`)).toBeNull();
+      expect(parseAccessLine(`10.0.0.5 - - [29/Mar/2026:00:00:00 +0000] "GET /${longToken} HTTP/1.1" 200 12`)).not.toBeNull();
+      expect(parseDispatcherLine(`[29/Mar/2026:00:07:00 +0000] [I] "GET /${longToken} HTTP/1.1" 200 12ms [publishfarm/0]`).url).toBe(`/${longToken}`);
+      expect(parseDispatcherLine(`[29/Mar/2026:00:07:00 +0000] [I] "GET /a ${longToken}" 200`).method).toBeNull();
+      expect(parseAccessLine('10.0.0.5 - - [29/Mar/2026:00:00:00 +0000] "GET /a HTTP/1.1" 200 12 "-" "ua" 5ms extra')).toBeNull();
+    });
+
     test('a dispatcher record without a pod bracket parses', () => {
       const entry = parseDispatcherLine('[29/Mar/2026:00:07:00 +0000] [I] "GET /content/x.html" 200 12ms [publishfarm/0] [action miss]');
       expect(entry).not.toBeNull();

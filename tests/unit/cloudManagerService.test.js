@@ -163,6 +163,61 @@ describe('cloudManagerService', () => {
     });
   });
 
+  describe('input validation before invoking aio', () => {
+    test.each(['--projectId', 'prog; rm -rf /', '../escape', 'prog id', ''])(
+      'rejects unsafe program id %p',
+      async (value) => {
+        await expect(fetchEnvironmentsFromCloudManager(value)).rejects.toThrow('Invalid Cloud Manager program ID.');
+        await expect(listAvailableLogOptions(value, 'env123')).rejects.toThrow('Invalid Cloud Manager program ID.');
+        expect(crossSpawn).not.toHaveBeenCalled();
+      }
+    );
+
+    test('rejects unsafe environment, service, and log names before spawning', async () => {
+      await expect(listAvailableLogOptions('prog123', '--flag')).rejects.toThrow('Invalid Cloud Manager environment ID.');
+      expect(() => buildDownloadCommand({
+        environmentId: 'env123',
+        service: 'author',
+        logName: 'aemerror;rm',
+        days: 1,
+        programId: 'prog456',
+        outputDirectory: '/tmp/logs'
+      })).toThrow('Invalid Cloud Manager log name.');
+      expect(() => buildTailCommand({
+        environmentId: 'env123',
+        service: '--service',
+        logName: 'aemerror'
+      })).toThrow('Invalid Cloud Manager service.');
+      expect(() => buildTailCommand({
+        environmentId: 'env123',
+        service: 'author',
+        logName: 'aemerror',
+        imsContextName: 'bad\ncontext'
+      })).toThrow('Invalid Cloud Manager IMS context name.');
+      expect(crossSpawn).not.toHaveBeenCalled();
+    });
+
+    test('rejects unsafe ids and days fields during download before touching the cache', async () => {
+      await expect(downloadLogs({
+        days: 1,
+        environmentId: 'env123',
+        service: 'author',
+        logName: 'aemerror',
+        programId: '../prog'
+      })).rejects.toThrow('Invalid Cloud Manager program ID.');
+
+      expect(() => buildDownloadCommand({
+        environmentId: 'env123',
+        service: 'author',
+        logName: 'aemerror',
+        days: '1;rm',
+        programId: 'prog456',
+        outputDirectory: '/tmp/logs'
+      })).toThrow('Days must be a positive integer.');
+      expect(crossSpawn).not.toHaveBeenCalled();
+    });
+  });
+
   describe('downloadLogs', () => {
     test('validates days must be positive integer', async () => {
       await expect(downloadLogs({

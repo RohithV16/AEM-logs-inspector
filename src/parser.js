@@ -74,8 +74,18 @@ const RESPONSE_PATTERN = /^(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) \[(
  * count, so it must parse (method/url degrade to empty) instead of being
  * dropped — a scan-heavy publish log is mostly those lines and used to be
  * rejected as "Unknown log format".
+ *
+ * Parsing is done by the linear scanner in `parseAccessFields()` below instead
+ * of one large regex: the old pattern had overlapping quantifiers and Sonar
+ * S8786 flagged it for potential super-linear backtracking on long lines.
+ * `ACCESS_LINE_PATTERN` stays as a `.test()`-compatible wrapper for callers
+ * that imported the historical names.
  */
-const ACCESS_LINE_PATTERN = /^("?[^\s"]+(?:,\s*[^\s",]{1,64}){0,8}"?)\s+("?[^\s"]+(?:,\s*[^\s",]{1,64}){0,8}"?)\s+(\S+)\s+\[?(\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4})\]?\s+"(-|[A-Z]+)\s*(\S*?)(?:\s+HTTP\/([\d.]+))?"\s+(\d{3}|-)\s+(\S+)(?:\s+"((?:[^"\\]|\\.){0,2048})"\s+"((?:[^"\\]|\\.){0,2048})")?(?:\s+(\d+(?:\.\d+)?)(ms|us|s)?)?$/;
+function matchesAccessLine(line) {
+  return parseAccessFields(String(line || '').trim()) !== null;
+}
+
+const ACCESS_LINE_PATTERN = { test: matchesAccessLine };
 // Historical names: both families share the record shape, only the pod prefix differs.
 const APACHE_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
 const AEM_ACCESS_PATTERN = ACCESS_LINE_PATTERN;
@@ -863,11 +873,319 @@ function unescapeLogField(value) {
   return String(value || '').replace(/\\(.)/g, '$1');
 }
 
+function isLogWhitespace(ch) {
+  return ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === '\f' || ch === '\v';
+}
+
+function skipLogWhitespace(text, start) {
+  let pos = start;
+  while (pos < text.length && isLogWhitespace(text[pos])) pos++;
+  return pos;
+}
+
+function isAsciiLetter(ch) {
+  return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+}
+
+function isAsciiDigit(ch) {
+  return ch >= '0' && ch <= '9';
+}
+
+/**
+ * Reads one CLF prefix token. The token may be quoted and may carry an
+ * X-Forwarded-For chain (`10.0.0.6, 172.16.0.9` or `"10.0.0.6, 172.16.0.9"`),
+ * with at most 8 comma-separated hops of up to 64 characters each. Scanning
+ * linearly avoids the backtracking that a nested regex quantifier allowed.
+ */
+function readAccessChainToken(text, start) {
+  let pos = start;
+  const quoted = text[pos] === '"';
+  if (quoted) pos++;
+
+  const atomStart = pos;
+  while (pos < text.length && !isLogWhitespace(text[pos]) && text[pos] !== '"') pos++;
+  if (pos === atomStart) return null;
+
+  let chains = 0;
+  while (chains < 8) {
+    // The previous atom ended in a comma and the chain continues after spaces.
+    if (text[pos - 1] === ',' && pos < text.length && isLogWhitespace(text[pos])) {
+      let next = skipLogWhitespace(text, pos);
+      const tokenStart = next;
+      while (next < text.length && !isLogWhitespace(text[next]) && text[next] !== '"' && text[next] !== ',') {
+        next++;
+        if (next - tokenStart > 64) return null;
+      }
+      if (next === tokenStart) return null;
+      pos = next;
+      chains++;
+      continue;
+    }
+    // A comma directly after the atom starts the next hop.
+    if (pos < text.length && text[pos] === ',') {
+      let next = skipLogWhitespace(text, pos + 1);
+      const tokenStart = next;
+      while (next < text.length && !isLogWhitespace(text[next]) && text[next] !== '"' && text[next] !== ',') {
+        next++;
+        if (next - tokenStart > 64) return null;
+      }
+      if (next === tokenStart) return null;
+      pos = next;
+      chains++;
+      continue;
+    }
+    break;
+  }
+
+  if (quoted) {
+    if (text[pos] !== '"') return null;
+    const value = text.slice(start, pos + 1);
+    return { value, end: pos + 1 };
+  }
+
+  return { value: text.slice(start, pos), end: pos };
+}
+
+/** Reads the optional request timing column: `<number>[ms|us|s]` to end of line. */
+function readAccessTimingToken(text, start) {
+  let pos = start;
+  if (!isAsciiDigit(text[pos])) return null;
+  while (pos < text.length && isAsciiDigit(text[pos])) pos++;
+  if (text[pos] === '.') {
+    pos++;
+    if (!isAsciiDigit(text[pos])) return null;
+    while (pos < text.length && isAsciiDigit(text[pos])) pos++;
+  }
+  const number = text.slice(start, pos);
+  const remainder = text.slice(pos);
+  if (remainder === '') return { number, unit: undefined, end: pos };
+  if (remainder === 'ms' || remainder === 'us' || remainder === 's') {
+    return { number, unit: remainder, end: text.length };
+  }
+  return null;
+}
+
+/** Reads a quoted field supporting `\"` and `\\` escapes, capped at 2048 units. */
+function readEscapedQuotedField(text, start) {
+  if (text[start] !== '"') return null;
+  let pos = start + 1;
+  let units = 0;
+  while (pos < text.length) {
+    const ch = text[pos];
+    if (ch === '"') {
+      return { value: text.slice(start + 1, pos), end: pos + 1 };
+    }
+    if (ch === '\\') {
+      if (pos + 1 >= text.length) return null;
+      pos += 2;
+    } else {
+      pos++;
+    }
+    units++;
+    if (units > 2048) return null;
+  }
+  return null;
+}
+
+function readAccessTimestamp(text, start) {
+  let pos = start;
+  if (text[pos] === '[') pos++;
+  const valueStart = pos;
+  if (!isAsciiDigit(text[pos]) || !isAsciiDigit(text[pos + 1])) return null;
+  pos += 2;
+  if (text[pos] !== '/') return null;
+  pos++;
+  if (!isAsciiLetter(text[pos]) || !isAsciiLetter(text[pos + 1]) || !isAsciiLetter(text[pos + 2])) return null;
+  pos += 3;
+  if (text[pos] !== '/') return null;
+  pos++;
+  for (let i = 0; i < 4; i++) {
+    if (!isAsciiDigit(text[pos + i])) return null;
+  }
+  pos += 4;
+  for (let i = 0; i < 3; i++) {
+    if (text[pos] !== ':') return null;
+    pos++;
+    if (!isAsciiDigit(text[pos]) || !isAsciiDigit(text[pos + 1])) return null;
+    pos += 2;
+  }
+  const whitespaceStart = pos;
+  pos = skipLogWhitespace(text, pos);
+  if (pos === whitespaceStart) return null;
+  if (text[pos] !== '+' && text[pos] !== '-') return null;
+  pos++;
+  for (let i = 0; i < 4; i++) {
+    if (!isAsciiDigit(text[pos + i])) return null;
+  }
+  pos += 4;
+  const value = text.slice(valueStart, pos);
+  if (text[pos] === ']') pos++;
+  return { value, end: pos };
+}
+
+function readAccessRequestField(inner) {
+  if (inner === '-') {
+    return { method: '-', url: '', version: undefined };
+  }
+  let pos = 0;
+  while (pos < inner.length && inner[pos] >= 'A' && inner[pos] <= 'Z') pos++;
+  if (pos === 0) return null;
+  const method = inner.slice(0, pos);
+  pos = skipLogWhitespace(inner, pos);
+  const rest = inner.slice(pos);
+
+  let url = rest;
+  let version;
+  let lastSpace = rest.length - 1;
+  while (lastSpace >= 0 && !isLogWhitespace(rest[lastSpace])) lastSpace--;
+  if (lastSpace >= 0) {
+    const versionToken = rest.slice(lastSpace + 1);
+    if (versionToken.startsWith('HTTP/') && versionToken.length > 5) {
+      const candidate = versionToken.slice(5);
+      let validVersion = true;
+      for (let i = 0; i < candidate.length; i++) {
+        if (!isAsciiDigit(candidate[i]) && candidate[i] !== '.') {
+          validVersion = false;
+          break;
+        }
+      }
+      if (validVersion) {
+        let runStart = lastSpace;
+        while (runStart > 0 && isLogWhitespace(rest[runStart - 1])) runStart--;
+        url = rest.slice(0, runStart);
+        version = candidate;
+      }
+    }
+  }
+
+  for (let i = 0; i < url.length; i++) {
+    if (isLogWhitespace(url[i])) return null;
+  }
+  return { method, url, version };
+}
+
+function parseAccessFields(text) {
+  if (!text) return null;
+  let pos = 0;
+
+  const first = readAccessChainToken(text, pos);
+  if (!first) return null;
+  pos = skipLogWhitespace(text, first.end);
+  if (pos === first.end) return null;
+
+  const second = readAccessChainToken(text, pos);
+  if (!second) return null;
+  pos = skipLogWhitespace(text, second.end);
+  if (pos === second.end) return null;
+
+  const thirdStart = pos;
+  while (pos < text.length && !isLogWhitespace(text[pos])) pos++;
+  if (pos === thirdStart) return null;
+  const third = text.slice(thirdStart, pos);
+
+  const afterThird = skipLogWhitespace(text, pos);
+  if (afterThird === pos) return null;
+  pos = afterThird;
+
+  const timestamp = readAccessTimestamp(text, pos);
+  if (!timestamp) return null;
+  pos = skipLogWhitespace(text, timestamp.end);
+  if (pos === timestamp.end) return null;
+
+  if (text[pos] !== '"') return null;
+  const requestClose = text.indexOf('"', pos + 1);
+  if (requestClose < 0) return null;
+  const request = readAccessRequestField(text.slice(pos + 1, requestClose));
+  if (!request) return null;
+  pos = requestClose + 1;
+
+  const afterRequest = skipLogWhitespace(text, pos);
+  if (afterRequest === pos) return null;
+  pos = afterRequest;
+
+  const statusStart = pos;
+  while (pos < text.length && !isLogWhitespace(text[pos])) pos++;
+  const status = text.slice(statusStart, pos);
+  if (!(status === '-' || (status.length === 3 && isAsciiDigit(status[0]) && isAsciiDigit(status[1]) && isAsciiDigit(status[2])))) {
+    return null;
+  }
+  const afterStatus = skipLogWhitespace(text, pos);
+  if (afterStatus === pos) return null;
+  pos = afterStatus;
+
+  const bytesStart = pos;
+  while (pos < text.length && !isLogWhitespace(text[pos])) pos++;
+  if (pos === bytesStart) return null;
+  const bytesToken = text.slice(bytesStart, pos);
+
+  let referrer;
+  let userAgent;
+  let responseTimeToken;
+  let responseUnit;
+
+  if (pos < text.length) {
+    const afterBytes = skipLogWhitespace(text, pos);
+    if (afterBytes === pos) return null;
+    pos = afterBytes;
+
+    if (text[pos] === '"') {
+      const referrerField = readEscapedQuotedField(text, pos);
+      if (!referrerField) return null;
+      referrer = referrerField.value;
+      pos = referrerField.end;
+      const afterReferrer = skipLogWhitespace(text, pos);
+      if (afterReferrer === pos) return null;
+      pos = afterReferrer;
+
+      const userAgentField = readEscapedQuotedField(text, pos);
+      if (!userAgentField) return null;
+      userAgent = userAgentField.value;
+      pos = userAgentField.end;
+
+      if (pos < text.length) {
+        const afterUserAgent = skipLogWhitespace(text, pos);
+        if (afterUserAgent === pos) return null;
+        pos = afterUserAgent;
+        const timing = readAccessTimingToken(text, pos);
+        if (!timing) return null;
+        responseTimeToken = timing.number;
+        responseUnit = timing.unit;
+        pos = timing.end;
+      }
+    } else {
+      const timing = readAccessTimingToken(text, pos);
+      if (!timing) return null;
+      responseTimeToken = timing.number;
+      responseUnit = timing.unit;
+      pos = timing.end;
+    }
+  }
+
+  if (pos !== text.length) return null;
+
+  return [
+    text,
+    first.value,
+    second.value,
+    third,
+    timestamp.value,
+    request.method,
+    request.url,
+    request.version,
+    status,
+    bytesToken,
+    referrer,
+    userAgent,
+    responseTimeToken,
+    responseUnit
+  ];
+}
+
 function parseAccessLine(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed) return null;
 
-  const match = trimmed.match(ACCESS_LINE_PATTERN);
+  const match = parseAccessFields(trimmed);
   if (!match) return null;
 
   const [
@@ -1157,6 +1475,46 @@ async function* createCDNLogStreamFromLines(lines) {
 
 /* === Dispatcher Log Parsing === */
 
+/* Parses the quoted request prefix of a dispatcher message without a regex:
+   `"METHOD url HTTP/x.y"` or `"METHOD url"`. The old pattern combined an
+   optional HTTP-version group with a trailing wildcard and was flagged by
+   Sonar S8786 for potential super-linear backtracking. */
+function parseDispatcherRequestLine(message) {
+  if (!message || message[0] !== '"') return null;
+  const quoteEnd = message.indexOf('"', 1);
+  if (quoteEnd <= 1) return null;
+  const inner = message.slice(1, quoteEnd);
+
+  let pos = 0;
+  while (pos < inner.length && inner[pos] >= 'A' && inner[pos] <= 'Z') pos++;
+  if (pos === 0) return null;
+  const method = inner.slice(0, pos);
+
+  const urlStart = skipLogWhitespace(inner, pos);
+  if (urlStart === pos) return null;
+  pos = urlStart;
+  const tokenStart = pos;
+  while (pos < inner.length && !isLogWhitespace(inner[pos])) pos++;
+  if (pos === tokenStart) return null;
+  const url = inner.slice(tokenStart, pos);
+
+  let httpVersion = '';
+  if (pos < inner.length) {
+    const versionStart = skipLogWhitespace(inner, pos);
+    if (versionStart === pos || versionStart >= inner.length) return null;
+    const versionToken = inner.slice(versionStart);
+    if (!versionToken.startsWith('HTTP/') || versionToken.length <= 5) return null;
+    const candidate = versionToken.slice(5);
+    for (let i = 0; i < candidate.length; i++) {
+      if (!isAsciiDigit(candidate[i]) && candidate[i] !== '.') return null;
+    }
+    httpVersion = versionToken;
+  }
+
+  const rest = message.slice(quoteEnd + 1).replace(/^\s+/, '');
+  return { method, url, httpVersion, rest };
+}
+
 /**
  * Parses a single Dispatcher log line
  * Format: [Day Mon DD HH:MM:SS YYYY] [LEVEL] [pid %d (tid %d)] <message>
@@ -1225,12 +1583,12 @@ function parseDispatcherLine(line) {
   //    classic: "METHOD url HTTP/x.y" <cache> <content-type> <time>ms [farm/renderer]
   //    CM/AMS : "METHOD url" - 475ms [farm/0] [action miss] "host"   (status and
   //             HTTP version can be absent, durations can be negative)
-  const reqMatch = message.match(/^"([A-Z]+)\s+(\S+)(?:\s+(HTTP\/[\d.]+))?"\s*(.*)$/);
+  const reqMatch = parseDispatcherRequestLine(message);
   if (reqMatch) {
-    method = reqMatch[1];
-    url = reqMatch[2];
-    httpVersion = reqMatch[3] || '';
-    const rest = reqMatch[4] || '';
+    method = reqMatch.method;
+    url = reqMatch.url;
+    httpVersion = reqMatch.httpVersion;
+    const rest = reqMatch.rest;
 
     const actionMatch = rest.match(/\[action\s*([a-z]+)\]/i);
     if (actionMatch) requestAction = actionMatch[1].toLowerCase();

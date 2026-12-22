@@ -347,7 +347,7 @@ describe('parser - filename, family, and type detection', () => {
   test('getLogTypeFromFileName prioritizes dispatcher and httpderror', () => {
     expect(getLogTypeFromFileName('dispatcher_aemdispatcher_2026-04-04.log')).toBe('dispatcher');
     expect(getLogTypeFromFileName('dispatcher.log')).toBe('dispatcher');
-    expect(getLogTypeFromFileName('1796674-dispatcher-httpderror-2026-04-04.log')).toBe('httpderror');
+    expect(getLogTypeFromFileName('cm-p12345-e67890-dispatcher-httpderror-2026-04-04.log')).toBe('httpderror');
     expect(getLogTypeFromFileName('httpd_error.log')).toBe('httpderror');
     expect(getLogTypeFromFileName('error_log')).toBe('httpderror');
     expect(getLogTypeFromFileName('dispatcher_httpdaccess_2026-04-04.log')).toBe('access');
